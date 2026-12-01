@@ -302,11 +302,15 @@ export function ScheduleDayDocuments({
   members,
   curriculum,
   dateStr,
+  onlyCourse,
 }: {
   academy: WithId<AcademyDoc>;
   members: WithId<RosterMemberDoc>[];
   curriculum: WithId<CurriculumDoc> | null;
   dateStr: string;
+  /** Just this course's roster — no other courses, no exam forms (pulling an
+   *  instructor's teaching record for certification renewal). */
+  onlyCourse?: string;
 }) {
   const settings = useGlobalSettings();
   const layout = curriculum?.attendanceLayout ?? 'grid';
@@ -318,8 +322,11 @@ export function ScheduleDayDocuments({
   const { data: sessions, loading: sLoading } = useCollection<SessionDoc>('sessions', [where('academyId', '==', academy.id)], [academy.id]);
   const { data: users, loading: uLoading } = useCollection<UserDoc>('users');
   const nameOf = (uid: string) => users.find((u) => u.id === uid)?.displayName ?? '';
-  const generated = useMemo(() => buildDayRosters(sessions, dateStr, officialCourses), [sessions, dateStr, officialCourses]);
-  const testCourses = useMemo(() => examCoursesOnDay(sessions, dateStr), [sessions, dateStr]);
+  const generated = useMemo(
+    () => buildDayRosters(sessions, dateStr, officialCourses).filter((g) => !onlyCourse || g.courseName === onlyCourse),
+    [sessions, dateStr, officialCourses, onlyCourse]
+  );
+  const testCourses = useMemo(() => (onlyCourse ? [] : examCoursesOnDay(sessions, dateStr)), [sessions, dateStr, onlyCourse]);
   // Exam forms are signed/filled per cadet — print one master, or a full set.
   const [perCadet, setPerCadet] = useState(false);
   const activeCount = cadets.filter((m) => m.status !== 'withdrawn' && m.status !== 'dismissed').length;
@@ -329,6 +336,13 @@ export function ScheduleDayDocuments({
   // this the page read "No instructional blocks scheduled on undefined/undefined/0".
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return <p className="text-sm text-slate-500">Pick a date to build that day&apos;s documents.</p>;
   if (sLoading || uLoading) return <p className="text-sm text-slate-500">Loading the day&apos;s schedule…</p>;
+  if (onlyCourse && generated.length === 0) {
+    return (
+      <p className="text-sm text-slate-500">
+        No attendance roster for {onlyCourse} on {displayDate(dateStr)}: only courses in the class&apos;s curriculum have rosters.
+      </p>
+    );
+  }
   if (generated.length === 0 && testCourses.length === 0) {
     return <p className="text-sm text-slate-500">No instructional blocks scheduled on {displayDate(dateStr)}. Pick another date.</p>;
   }

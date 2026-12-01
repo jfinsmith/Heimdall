@@ -178,13 +178,13 @@ service cloud.firestore {
         // self-verification stay blocked (an admin adding to their OWN
         // verifiedQualKeys would bypass the staff-verifies-others model).
         (isAdmin() && inOrg(resource.data)
-            && (request.auth.uid != uid || (unchanged('status') && verifiedQualsOnlyRemoved())))
+            && (request.auth.uid != uid || (unchanged('status') && verifiedQualsOnlyRemoved() && unchanged('certRecordsOnFile'))))
         // Staff (coordinator/sergeant) may approve accounts and verify quals on
         // OTHER same-tenant users, but may NOT self-grant their own status /
         // verifiedQualKeys (no self-escalation; removal-only self-edits OK).
         || (isStaff()
             && inOrg(resource.data)
-            && (request.auth.uid != uid || (unchanged('status') && verifiedQualsOnlyRemoved())))
+            && (request.auth.uid != uid || (unchanged('status') && verifiedQualsOnlyRemoved() && unchanged('certRecordsOnFile'))))
         // Self-service: profile fields only (+ removal-only verified quals).
         // A Viewer is read-only, its own profile included. The stored role is
         // checked too: suspending an account strips the role CLAIM, and a
@@ -192,6 +192,8 @@ service cloud.firestore {
         || (isOwner(uid)
             && !isViewer()
             && resource.data.get('role', '') != 'viewer'
+            // Renewal records "on file" are staff attestations about the member.
+            && unchanged('certRecordsOnFile')
             && unchanged('status')
             && verifiedQualsOnlyRemoved()));
       // NO client deletes — deletion goes through adminDeleteAccount (rank

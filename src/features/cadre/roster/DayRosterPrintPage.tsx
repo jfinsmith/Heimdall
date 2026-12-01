@@ -10,7 +10,7 @@
  * app UI stays Heimdall).
  */
 import React, { useMemo } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useCollection, useDoc } from '../../../lib/firestore';
 import { useCurriculum } from '../../../lib/curricula';
 import type { AcademyDoc, RosterMemberDoc } from '../../../types';
@@ -20,6 +20,8 @@ import { Button, Spinner } from '../../../components/ui';
 
 export function DayRosterPrintPage() {
   const { academyId = '', date = '' } = useParams();
+  // ?course=… prints just that course's roster (Roster & Certifications).
+  const onlyCourse = useSearchParams()[0].get('course') ?? undefined;
   const { data: academy, loading: aLoading } = useDoc<AcademyDoc>(academyId ? `academies/${academyId}` : null);
   const { data: rosterRaw, loading: rLoading, error: rError } = useCollection<RosterMemberDoc>(
     academyId ? `academies/${academyId}/roster` : null, [], [academyId]
@@ -53,7 +55,7 @@ export function DayRosterPrintPage() {
         </div>
       )}
       <div className="p-4 print:p-0">
-        <ScheduleDayDocuments academy={{ ...academy, id: academyId }} members={members} curriculum={curriculum ?? null} dateStr={date} />
+        <ScheduleDayDocuments academy={{ ...academy, id: academyId }} members={members} curriculum={curriculum ?? null} dateStr={date} onlyCourse={onlyCourse} />
       </div>
     </div>
   );

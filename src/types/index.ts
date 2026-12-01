@@ -236,8 +236,23 @@ export interface UserDoc {
   /** Set when an org admin DENIES a pending join — the account is bounced back to
    *  the platform owner's queue (orgId cleared); records which org turned them away. */
   deniedFromOrgId?: string;
+  /**
+   * Certification renewal: topics whose teaching roster is on file OUTSIDE
+   * Heimdall (paper rosters, classes taught before Heimdall), keyed by the cert
+   * expiration YEAR being renewed, then by certification. Staff-written only —
+   * a member can't mark their own (firestore.rules, users update).
+   */
+  certRecordsOnFile?: Record<string, Partial<Record<QualificationKey, CertRecordOnFile>>>;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface CertRecordOnFile {
+  by: string;
+  byName: string;
+  at: Timestamp;
+  /** e.g. "Paper roster — LE 128 Firearms, May 2025". */
+  note?: string;
 }
 
 // ── Gjallarhorn email automations (admin-toggleable) ───────────────────────

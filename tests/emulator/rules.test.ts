@@ -1032,3 +1032,19 @@ describe('viewer — read-only, no direct org data', () => {
     await assertSucceeds(updateDoc(doc(as('alice', 'instructor'), 'users/alice'), { phone: '555-1212' }));
   });
 });
+
+// Certification renewal: "roster on file" marks are staff attestations.
+describe('users — certRecordsOnFile is staff-only, never self-marked', () => {
+  const mark = { certRecordsOnFile: { '2027': { handgun: { by: 'x', byName: 'X', at: new Date() } } } };
+  it('a member cannot mark their own topics on file', async () => {
+    await assertFails(updateDoc(doc(as('alice', 'instructor'), 'users/alice'), mark));
+  });
+  it('an admin or coordinator cannot mark their OWN, but can mark another member', async () => {
+    await assertFails(updateDoc(doc(as('dave', 'director'), 'users/dave'), mark));
+    await assertFails(updateDoc(doc(as('carol', 'coordinator'), 'users/carol'), mark));
+    await assertSucceeds(updateDoc(doc(as('dave', 'director'), 'users/alice'), mark));
+  });
+  it('members still edit their own profile (control)', async () => {
+    await assertSucceeds(updateDoc(doc(as('alice', 'instructor'), 'users/alice'), { phone: '555-0000' }));
+  });
+});
