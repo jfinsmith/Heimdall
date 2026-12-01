@@ -1048,3 +1048,18 @@ describe('users — certRecordsOnFile is staff-only, never self-marked', () => {
     await assertSucceeds(updateDoc(doc(as('alice', 'instructor'), 'users/alice'), { phone: '555-0000' }));
   });
 });
+
+describe('affiliation and NO SHOW records are sergeant+', () => {
+  it('a member cannot change their own affiliation; a coordinator cannot set one; a director can', async () => {
+    await assertFails(updateDoc(doc(as('alice', 'instructor'), 'users/alice'), { affiliation: 'PSO' }));
+    await assertFails(updateDoc(doc(as('carol', 'coordinator'), 'users/alice'), { affiliation: 'PSO' }));
+    await assertSucceeds(updateDoc(doc(as('dave', 'director'), 'users/alice'), { affiliation: 'PSO' }));
+    await assertSucceeds(updateDoc(doc(as('sam', 'sergeant'), 'users/alice'), { affiliation: 'PHSC' }));
+  });
+  it('only sergeant+ can record a no-show; coordinators still edit sessions', async () => {
+    const ns = { noShows: [{ uid: 'bob', name: 'Bob', role: 'lead', by: 'x', byName: 'X', at: new Date() }] };
+    await assertFails(updateDoc(doc(as('carol', 'coordinator'), 'sessions/s1'), ns));
+    await assertSucceeds(updateDoc(doc(as('carol', 'coordinator'), 'sessions/s1'), { title: 'Edited' }));
+    await assertSucceeds(updateDoc(doc(as('sam', 'sergeant'), 'sessions/s1'), ns));
+  });
+});

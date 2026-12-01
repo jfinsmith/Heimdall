@@ -52,8 +52,8 @@ export function CompleteProfilePage() {
     setError(null);
     // `required` accepts a field of only spaces — and a blank rank would save,
     // then bounce straight back here through the RequireAuth gate with no message.
-    if (!firstName.trim() || !lastName.trim() || !rank.trim() || !agency.trim()) {
-      return setError('First name, last name, rank, and agency are required.');
+    if (!firstName.trim() || !lastName.trim() || !rank.trim() || !agency.trim() || phone.replace(/\D/g, '').length < 10) {
+      return setError('First name, last name, rank, agency, and a 10-digit phone number are required.');
     }
     setBusy(true);
     try {
@@ -106,7 +106,7 @@ export function CompleteProfilePage() {
             <Input value={rank} onChange={(e) => setRank(e.target.value)} required />
           </Field>
           <Field label="Phone">
-            <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} onBlur={() => setPhone(formatPhone(phone))} />
+            <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} onBlur={() => setPhone(formatPhone(phone))} required pattern="(?:\D*\d){10,}\D*" title="A 10-digit phone number" />
           </Field>
         </div>
         <Field label="Agency" hint="Defaults to your organization — change it if your employing agency differs">

@@ -22,6 +22,7 @@ import { Modal } from '../../components/Modal';
 import { missingInstructorRecord } from './sessionEvents';
 import { lastFirst } from './roster/rosterShared';
 import { logAudit } from '../sessions/audit';
+import { can } from '../../lib/rbac';
 import { friendlyError } from '../../lib/callableError';
 
 const WRITE_IN_ROLES: SlotRole[] = ['lead', 'assistant', 'safety_officer', 'role_player'];
@@ -39,7 +40,9 @@ export function PastSessionModal({
    *  from it made its Save write the old staffing back over those corrections. */
   onEditDetails?: (live: WithId<SessionDoc>) => void;
 }) {
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, profile, role } = useAuth();
+  // Recording a NO SHOW is sergeant+ (the session rule enforces it too).
+  const mayNoShow = can.manageOrg(role);
   // Live subscription so each correction is reflected immediately.
   const { data: liveDoc } = useDoc<SessionDoc>(`sessions/${session.id}`);
   const s: WithId<SessionDoc> = liveDoc ? { ...liveDoc, id: session.id } : session;
@@ -88,6 +91,30 @@ export function PastSessionModal({
     });
   }
 
+  /** NO SHOW: take them off the record exactly like removeUid (so no roster or
+   *  renewal credit includes them) AND keep a record that they didn't show. */
+  function markNoShow(slotId: string, uid: string) {
+    const slot = s.roleSlots.find((sl) => sl.slotId === slotId);
+    if (!slot || !firebaseUser) return;
+    if (!window.confirm(`Record ${nameOf(uid)} as a NO SHOW for ${s.courseName} on ${s.start.toDate().toLocaleDateString()}? They come off this day's roster and won't get teaching credit for it.`)) return;
+    return run(async () => {
+      const newSlots = s.roleSlots.map((sl) => (sl.slotId === slotId ? { ...sl, filledBy: sl.filledBy.filter((u) => u !== uid) } : sl));
+      const entry = { uid, name: nameOf(uid), role: slot.role, by: firebaseUser.uid, byName: profile?.displayName ?? '', at: Timestamp.now() };
+      await updateDoc(doc(db, 'sessions', s.id), { roleSlots: newSlots, noShows: [...(s.noShows ?? []).filter((n) => n.uid !== uid), entry], updatedAt: serverTimestamp() });
+      try { await updateDoc(doc(db, 'sessions', s.id, 'signups', uid), { status: 'withdrawn' }); } catch { /* no signup doc — fine */ }
+      try { await updateDoc(doc(db, 'assignments', `${s.id}_${uid}`), { status: 'withdrawn' }); } catch { /* no assignment doc — fine */ }
+      await logAudit(firebaseUser.uid, 'session.no_show', 'session', s.id, `NO SHOW: ${nameOf(uid)} (${SLOT_ROLE_LABELS[slot.role]}) — ${s.courseName} ${when}`);
+    });
+  }
+  /** Clear a NO SHOW record (it was entered by mistake). Re-add them above if they did teach. */
+  function clearNoShow(uid: string) {
+    if (!firebaseUser) return;
+    return run(async () => {
+      await updateDoc(doc(db, 'sessions', s.id), { noShows: (s.noShows ?? []).filter((n) => n.uid !== uid), updatedAt: serverTimestamp() });
+      await logAudit(firebaseUser.uid, 'session.no_show_cleared', 'session', s.id, `NO SHOW record cleared: ${nameOf(uid)} — ${s.courseName} ${when}`);
+    });
+  }
+
   /** Add the instructor who actually taught: fill the slot + create their
    *  signup/assignment. Fires IMMEDIATELY on dropdown selection — no second
    *  "Add" click to forget. */
@@ -97,7 +124,12 @@ export function PastSessionModal({
     if (!slot || slot.filledBy.includes(uid)) return;
     return run(async () => {
       const newSlots = s.roleSlots.map((sl) => (sl.slotId === slotId ? { ...sl, filledBy: [...sl.filledBy, uid] } : sl));
-      await updateDoc(doc(db, 'sessions', s.id), { roleSlots: newSlots, updatedAt: serverTimestamp() });
+      // Re-adding someone recorded as a NO SHOW clears that record (sergeant+ only).
+      const clearsNoShow = mayNoShow && (s.noShows ?? []).some((n) => n.uid === uid);
+      await updateDoc(doc(db, 'sessions', s.id), {
+        roleSlots: newSlots, updatedAt: serverTimestamp(),
+        ...(clearsNoShow ? { noShows: (s.noShows ?? []).filter((n) => n.uid !== uid) } : {}),
+      });
       const now = Timestamp.now();
       await setDoc(doc(db, 'sessions', s.id, 'signups', uid), {
         uid,
@@ -216,6 +248,25 @@ export function PastSessionModal({
                   >
                     ✕
                   </button>
+                  {mayNoShow && (
+                    <button
+                      className="ml-1.5 rounded bg-red-100 px-1 text-[10px] font-bold text-red-800 hover:bg-red-200"
+                      disabled={busy}
+                      onClick={() => markNoShow(slot.slotId, uid)}
+                      title="Did not show up for work — record a NO SHOW"
+                    >
+                      NO SHOW
+                    </button>
+                  )}
+                </Badge>
+              ))}
+              {(s.noShows ?? []).filter((n) => n.role === slot.role).map((n) => (
+                <Badge key={`ns-${n.uid}`} tone="red">
+                  NO SHOW: {n.name}
+                  {mayNoShow && (
+                    <button className="ml-1.5 text-red-900/60 hover:text-red-900" disabled={busy} onClick={() => clearNoShow(n.uid)}
+                      title={`Recorded by ${n.byName}. Clear this record`} aria-label={`Clear NO SHOW for ${n.name}`}>✕</button>
+                  )}
                 </Badge>
               ))}
             </div>

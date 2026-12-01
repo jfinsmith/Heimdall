@@ -104,6 +104,33 @@ export interface RenewalStatus {
   unverified: QualificationKey[];
 }
 
+export interface NoShowRecord { date: string; courseName: string; academyId: string }
+/** NO SHOW records per member, newest first. */
+export function buildNoShowIndex(sessions: WithId<SessionDoc>[]): Map<string, NoShowRecord[]> {
+  const out = new Map<string, NoShowRecord[]>();
+  for (const s of sessions) {
+    for (const n of s.noShows ?? []) {
+      const list = out.get(n.uid) ?? [];
+      list.push({ date: localDateStr(s.start.toDate()), courseName: s.courseName, academyId: s.academyId });
+      out.set(n.uid, list);
+    }
+  }
+  for (const list of out.values()) list.sort((a, b) => b.date.localeCompare(a.date));
+  return out;
+}
+
+/** The most recent class a member taught (any certification), or null. */
+export function lastTaught(index: TeachingIndex, uid: string): TeachingCredit | null {
+  let best: TeachingCredit | null = null;
+  for (const list of index.get(uid)?.values() ?? []) if (list[0] && (!best || list[0].date > best.date)) best = list[0];
+  return best;
+}
+
+/** General Instructor classes to LIST: general topics only. High-liability
+ *  classes still satisfy General, but are listed under their own topic. */
+export const listedCredits = (t: Pick<TopicStatus, 'key' | 'credits'>): TeachingCredit[] =>
+  t.key === 'general' ? t.credits.filter((c) => !c.viaTopic) : t.credits;
+
 export function renewalStatus(user: Pick<UserDoc, 'qualifications' | 'verifiedQualKeys' | 'instructorCertExpires' | 'certRecordsOnFile'>, index: TeachingIndex, uid: string, now: Date = new Date()): RenewalStatus {
   const quals = trustedQualifications(user).filter((q) => isInstructorQual(q.key));
   const verified = quals.filter((q) => q.verified).map((q) => q.key);

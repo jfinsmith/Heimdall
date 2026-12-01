@@ -19,11 +19,10 @@ import { march31 } from '../../lib/time';
 import { Button, Spinner } from '../../components/ui';
 import { DocumentHeader } from '../cadre/reports/DocumentHeader';
 import { useDirectorName } from '../cadre/reports/AcademyReports';
-import { buildTeachingIndex, CERT_CYCLE_YEARS, lastFirstKey, renewalStatus, renewedExpiration } from './certRenewal';
+import { buildNoShowIndex, buildTeachingIndex, CERT_CYCLE_YEARS, lastFirstKey, listedCredits, renewalStatus, renewedExpiration } from './certRenewal';
 
 const usDate = (d: string) => { const [y, m, day] = d.split('-').map(Number); return `${m}/${day}/${y}`; };
 const ROLE_WORD: Record<string, string> = { lead: 'Lead', assistant: 'Assistant', safety_officer: 'Safety officer' };
-const short = (k: keyof typeof QUALIFICATION_LABELS) => QUALIFICATION_LABELS[k].replace(/ Instructor$/, '');
 
 export function CertRecordsPrintPage() {
   const { uid = '' } = useParams();
@@ -41,6 +40,7 @@ export function CertRecordsPrintPage() {
   const { data: academies } = useCollection<AcademyDoc>('academies');
   const status = useMemo(() => (member ? renewalStatus(member, buildTeachingIndex(sessions, now), uid, now) : null), [member, sessions, uid, now]);
 
+  const noShows = buildNoShowIndex(sessions).get(uid) ?? [];
   if (loading || sLoading) return <div className="flex h-screen items-center justify-center"><Spinner className="text-bifrost-400" /></div>;
   if (!member || !status) return <p className="p-8 text-sm text-slate-500">Member not found.</p>;
 
@@ -64,7 +64,7 @@ export function CertRecordsPrintPage() {
             <tbody>
               <tr>
                 <td className={cell}><div className={lbl}>Instructor</div>{lastFirstKey(member)}</td>
-                <td className={cell}><div className={lbl}>Agency / rank</div>{[member.agency, member.rank].filter(Boolean).join(' · ') || '—'}</td>
+                <td className={cell}><div className={lbl}>Agency / rank · Affiliation</div>{[member.agency, member.rank].filter(Boolean).join(' · ') || '—'}{member.affiliation ? ` · ${member.affiliation}` : ''}</td>
               </tr>
               <tr>
                 <td className={cell}><div className={lbl}>Certification expires</div>{expYear ? `3/31/${expYear}` : 'Not on file'}</td>
@@ -75,7 +75,7 @@ export function CertRecordsPrintPage() {
 
           <div className="mt-3 text-[10px] font-bold uppercase">Classes taught, by certification</div>
           <p className="text-[9px] text-black/70">
-            Signed attendance rosters are kept in the class files; find each one by class, date, and course. A class in a high-liability topic also satisfies General Instructor.
+            Signed attendance rosters are kept in the class files; find each one by class, date, and course. High-liability classes are listed under their own certification; they also satisfy General Instructor.
           </p>
           <table className="mt-1 w-full table-fixed border-collapse text-[10px]">
             <colgroup><col className="w-[12%]" /><col className="w-[11%]" /><col className="w-[31%]" /><col className="w-[11%]" /><col className="w-[17%]" /><col className="w-[18%]" /></colgroup>
@@ -91,7 +91,7 @@ export function CertRecordsPrintPage() {
                     {QUALIFICATION_LABELS[t.key]} — {t.taught ? 'Met' : t.onFile ? 'Met (roster on file)' : 'NOT MET'}
                   </td>
                 </tr>
-                {t.credits.map((c) => {
+                {listedCredits(t).map((c) => {
                   const a = academies.find((x) => x.id === c.academyId);
                   return (
                     <tr key={`${c.date}-${c.academyId}-${c.courseName}`}>
@@ -100,14 +100,16 @@ export function CertRecordsPrintPage() {
                       <td className={cell}>{c.courseName}</td>
                       <td className={cell}>{a?.shortName || a?.name || '—'}</td>
                       <td className={`${cell} tabular-nums`}>{a?.sequenceNo || '—'}</td>
-                      <td className={cell}>{ROLE_WORD[c.role] ?? c.role}{c.viaTopic ? ` (${short(c.viaTopic)})` : ''}</td>
+                      <td className={cell}>{ROLE_WORD[c.role] ?? c.role}</td>
                     </tr>
                   );
                 })}
-                {!t.taught && (
+                {listedCredits(t).length === 0 && (
                   <tr>
                     <td colSpan={6} className={`${cell} italic`}>
-                      {t.onFile ? `Roster on file outside Heimdall${t.onFile.note ? `: ${t.onFile.note}` : ''} (marked by ${t.onFile.byName})` : 'No class taught in Heimdall this cycle.'}
+                      {t.key === 'general' && t.taught ? 'No General Instructor rosters available — met through the high-liability classes listed.'
+                        : t.onFile ? `Roster on file outside Heimdall${t.onFile.note ? `: ${t.onFile.note}` : ''} (marked by ${t.onFile.byName})`
+                        : t.key === 'general' ? 'No General Instructor rosters available.' : 'No class taught in Heimdall this cycle.'}
                     </td>
                   </tr>
                 )}
@@ -118,6 +120,10 @@ export function CertRecordsPrintPage() {
             )}
           </table>
 
+          {noShows.length > 0 && (
+            <p className="mt-2 text-[10px]"><span className="font-bold">No-shows recorded this cycle:</span>{' '}
+              {noShows.map((n) => `${usDate(n.date)} ${n.courseName}`).join('; ')}</p>
+          )}
           <div className="mt-4 space-y-1.5 text-xs">
             <p>☐ Teaching roster on file for each certification above.</p>
             <p>☐ Roster from a class attended as a student is on file.</p>

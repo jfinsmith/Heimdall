@@ -236,6 +236,9 @@ export interface UserDoc {
   /** Set when an org admin DENIES a pending join — the account is bounced back to
    *  the platform owner's queue (orgId cleared); records which org turned them away. */
   deniedFromOrgId?: string;
+  /** Organization holding their General Instructor certificate (from
+   *  settings.affiliations). Set by sergeant+; members can see it, not change it. */
+  affiliation?: string;
   /**
    * Certification renewal: topics whose teaching roster is on file OUTSIDE
    * Heimdall (paper rosters, classes taught before Heimdall), keyed by the cert
@@ -408,6 +411,9 @@ export interface GlobalSettings {
   /** Agencies whose cadets attend this academy — the roster intake picklist and
    *  the Limbo tracker's agency filter. Absent/empty = the built-in legacy list. */
   agencies?: string[];
+  /** Organizations that can hold a member's General Instructor certificate —
+   *  the Affiliation picklist (Users & Roles, Roster & Certifications). */
+  affiliations?: string[];
   /** Limbo activity dropdown (Range, Validations, SOCE…). Managed by staff from
    *  the tracker itself; absent/empty = LIMBO_ACTIVITIES defaults. */
   limboActivities?: string[];
@@ -973,6 +979,9 @@ export interface SessionDoc {
    * every ATMS surface (attendance roster, day sign-in roster, schedules).
    */
   writeInInstructors?: { name: string; role: SlotRole }[];
+  /** Instructors recorded as a NO SHOW (sergeant+). They are also removed from
+   *  the slot, so rosters and teaching credit never include them. */
+  noShows?: { uid: string; name: string; role: SlotRole; by: string; byName: string; at: Timestamp }[];
   notes?: string;
   createdBy: string;
   updatedAt: Timestamp;

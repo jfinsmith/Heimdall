@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Timestamp } from 'firebase/firestore';
 import type { WithId } from '../../lib/firestore';
 import type { SessionDoc } from '../../types';
-import { buildTeachingIndex, currentRenewalYear, lastFirstKey, renewalStatus, renewedExpiration } from './certRenewal';
+import { buildNoShowIndex, buildTeachingIndex, currentRenewalYear, lastFirstKey, lastTaught, listedCredits, renewalStatus, renewedExpiration } from './certRenewal';
 
 const at = (y: number, m: number, d: number, h = 8) => Timestamp.fromDate(new Date(y, m - 1, d, h));
 function sess(id: string, day: [number, number, number], slots: SessionDoc['roleSlots'], over: Partial<SessionDoc> = {}): WithId<SessionDoc> {
@@ -83,5 +83,26 @@ describe('dates and names', () => {
   it('sorts by last name, then first', () => {
     expect(lastFirstKey({ firstName: 'Ann', lastName: 'Zed', displayName: 'x' })).toBe('Zed, Ann');
     expect(lastFirstKey({ displayName: 'Dep. Bo Able' })).toBe('Able, Dep. Bo');
+  });
+});
+
+describe('no-shows, last taught, and what General lists', () => {
+  const sessions = [
+    sess('a', [2026, 9, 2], [slot('lead', 'dt', ['cy'])], { courseName: 'Defensive Tactics', noShows: [{ uid: 'ed', name: 'Ed', role: 'lead' }] as never }),
+    sess('b', [2026, 9, 9], [slot('lead', 'general', ['cy'])], { courseName: 'Ethics' }),
+  ];
+  const idx = buildTeachingIndex(sessions, NOW);
+  it('records no-shows per member and gives them no credit', () => {
+    expect(buildNoShowIndex(sessions).get('ed')).toEqual([{ date: '2026-09-02', courseName: 'Defensive Tactics', academyId: 'a1' }]);
+    expect(idx.get('ed')).toBeUndefined();
+  });
+  it('knows the most recent class taught', () => {
+    expect(lastTaught(idx, 'cy')).toMatchObject({ courseName: 'Ethics', date: '2026-09-09' });
+    expect(lastTaught(idx, 'nobody')).toBeNull();
+  });
+  it('lists only general topics under General Instructor', () => {
+    const general = renewalStatus(user(['general', 'dt'], 2027), idx, 'cy', NOW).topics.find((t) => t.key === 'general')!;
+    expect(general.credits).toHaveLength(2);
+    expect(listedCredits(general).map((c) => c.courseName)).toEqual(['Ethics']);
   });
 });

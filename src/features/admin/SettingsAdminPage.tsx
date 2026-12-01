@@ -29,6 +29,7 @@ export function SettingsAdminPage() {
   const [addressLines, setAddressLines] = useState('');
   const [siteCode, setSiteCode] = useState('');
   const [agencies, setAgencies] = useState('');
+  const [affiliations, setAffiliations] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -63,7 +64,7 @@ export function SettingsAdminPage() {
     ? JSON.stringify([
         settings.orgName, settings.brandPrimaryColor, settings.brandAccentColor, settings.logoUrl,
         settings.allowedEmailDomains, settings.payPeriodTargetHours, settings.jurisdiction,
-        settings.letterheadTagline, settings.letterheadAddressLines, settings.siteCode, settings.agencies,
+        settings.letterheadTagline, settings.letterheadAddressLines, settings.siteCode, settings.agencies, settings.affiliations,
       ])
     : null;
   useEffect(() => {
@@ -81,6 +82,7 @@ export function SettingsAdminPage() {
     // Legacy orgs without a managed list see the built-ins pre-filled so the
     // first save simply persists what they already had.
     setAgencies((settings.agencies?.length ? settings.agencies : ROSTER_AGENCIES.map((a) => a.key).filter((k) => k !== 'Other')).join('\n'));
+    setAffiliations((settings.affiliations ?? []).join('\n'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formSig, orgId]);
 
@@ -102,6 +104,7 @@ export function SettingsAdminPage() {
           letterheadAddressLines: addressLines.split('\n').map((l) => l.trim()).filter(Boolean),
           siteCode: siteCode.trim(),
           agencies: [...new Set(agencies.split('\n').map((a) => a.trim()).filter(Boolean))],
+          affiliations: [...new Set(affiliations.split('\n').map((a) => a.trim()).filter(Boolean))],
         },
         { merge: true }
       );
@@ -225,6 +228,12 @@ export function SettingsAdminPage() {
           hint="One per line. This is the Sponsoring agency picklist on cadet rosters and the agency filter in Limbo (an Other / free-text option always stays available)."
         >
           <TextArea rows={5} value={agencies} onChange={(e) => setAgencies(e.target.value)} placeholder={'PSO\nZPD\nDCPD'} />
+        </Field>
+        <Field
+          label="Affiliations"
+          hint="One per line. Organizations that hold members' General Instructor certificates — the Affiliation picklist in Users & Roles. Members see theirs but can't change it."
+        >
+          <TextArea rows={4} value={affiliations} onChange={(e) => setAffiliations(e.target.value)} placeholder={'Pasco Sheriff\'s Office\nPasco-Hernando State College'} />
         </Field>
         <Field
           label="Pay-period target hours"

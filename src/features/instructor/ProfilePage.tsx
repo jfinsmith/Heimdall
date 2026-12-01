@@ -208,9 +208,12 @@ export function ProfilePage() {
             <Input value={rank} onChange={(e) => setRank(e.target.value)} required />
           </Field>
           <Field label="Phone">
-            <Input value={phone} onChange={(e) => setPhone(e.target.value)} onBlur={() => setPhone(formatPhone(phone))} />
+            <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} onBlur={() => setPhone(formatPhone(phone))} required pattern="(?:\D*\d){10,}\D*" title="A 10-digit phone number" />
           </Field>
         </div>
+        <Field label="Affiliation" hint="Set by your academy's administrators.">
+          <div className="rounded-md border border-watch-100 bg-watch-50 px-3 py-2 text-sm text-watch-900">{profile.affiliation || 'Not set'}</div>
+        </Field>
         <Field label="Agency">
           <Input value={agency} onChange={(e) => setAgency(e.target.value)} />
         </Field>

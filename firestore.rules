@@ -184,6 +184,8 @@ service cloud.firestore {
         // verifiedQualKeys (no self-escalation; removal-only self-edits OK).
         || (isStaff()
             && inOrg(resource.data)
+            // Affiliation is set by sergeant+ (the admin branch) only.
+            && unchanged('affiliation')
             && (request.auth.uid != uid || (unchanged('status') && verifiedQualsOnlyRemoved() && unchanged('certRecordsOnFile'))))
         // Self-service: profile fields only (+ removal-only verified quals).
         // A Viewer is read-only, its own profile included. The stored role is
@@ -192,8 +194,10 @@ service cloud.firestore {
         || (isOwner(uid)
             && !isViewer()
             && resource.data.get('role', '') != 'viewer'
-            // Renewal records "on file" are staff attestations about the member.
+            // Renewal records "on file" are staff attestations about the member,
+            // and the affiliation is set by sergeant+.
             && unchanged('certRecordsOnFile')
+            && unchanged('affiliation')
             && unchanged('status')
             && verifiedQualsOnlyRemoved()));
       // NO client deletes — deletion goes through adminDeleteAccount (rank
@@ -462,7 +466,9 @@ service cloud.firestore {
       // academyId is immutable (no form ever moves a session): a session may be
       // created already-visible under a TEMPLATE, so re-pointing it afterwards
       // would surface it under a class the captain never approved.
-      allow update: if isStaff() && inOrg(resource.data) && unchanged('orgId') && unchanged('academyId') && (
+      // NO SHOW records are sergeant+ only.
+      allow update: if isStaff() && inOrg(resource.data) && unchanged('orgId') && unchanged('academyId')
+        && (unchanged('noShows') || isAdmin()) && (
             request.resource.data.status == resource.data.status
             || request.resource.data.status == 'draft'
             || resource.data.status != 'draft'

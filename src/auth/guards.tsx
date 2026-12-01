@@ -70,8 +70,9 @@ export function RequireAuth() {
   if (profile.status === 'pending') return <Navigate to="/pending" replace />;
   // Force a password change for admin-created accounts on first sign-in.
   if (profile.mustChangePassword) return gate('/change-password');
-  // Force first-time profile completion (no rank/agency yet)
-  if (!profile.rank) return gate('/welcome');
+  // Force first-time profile completion: rank and a phone number are required
+  // (members missing a phone are asked once, on their next sign-in).
+  if (!profile.rank || !profile.phone?.trim()) return gate('/welcome');
   return <Outlet />;
 }
 

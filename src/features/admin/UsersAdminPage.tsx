@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useState } from 'react';
 import { httpsCallable } from 'firebase/functions';
-import { doc, serverTimestamp, updateDoc, orderBy, limit } from 'firebase/firestore';
+import { deleteField, doc, serverTimestamp, updateDoc, orderBy, limit } from 'firebase/firestore';
 import { db, functions } from '../../lib/firebase';
 import { useCollection, type WithId } from '../../lib/firestore';
 import { useAuth } from '../../auth/AuthContext';
@@ -139,6 +139,7 @@ export function UsersAdminPage() {
   // Viewer accounts (read-only, outside the ladder) list first.
   const GROUP_ORDER: Role[] = ['viewer', ...RANK_ORDER_ASC];
   const [qualUser, setQualUser] = useState<WithId<UserDoc> | null>(null);
+  const [profileUid, setProfileUid] = useState<string | null>(null);
   const [editTarget, setEditTarget] = useState<WithId<UserDoc> | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<WithId<UserDoc> | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -393,7 +394,9 @@ export function UsersAdminPage() {
                   return (
                     <tr key={u.id}>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-watch-900">{lastFirst(u.displayName)}</div>
+                        <button type="button" className="text-left font-medium text-watch-900 hover:underline" onClick={() => setProfileUid(u.id)}>
+                          {lastFirst(u.displayName)}
+                        </button>
                         <div className="text-xs text-slate-500">{u.email}</div>
                         {u.status === 'suspended' && u.suspensionReason && (
                           // max-w so a long reason WRAPS inside the Name column
@@ -506,6 +509,9 @@ export function UsersAdminPage() {
         </table>
       </div>
 
+      {profileUid && users.find((x) => x.id === profileUid) && (
+        <ProfileCard user={users.find((x) => x.id === profileUid)!} roleLabel={roleLabels[users.find((x) => x.id === profileUid)!.role]} onClose={() => setProfileUid(null)} />
+      )}
       {qualUser && (
         // Pass the LIVE doc: the modal reads user.instructorCertExpires etc. for its
         // "Current:" lines, which stayed stale after Save with the click-time copy.
@@ -1334,6 +1340,75 @@ function QualificationsModal({ user, onClose }: { user: WithId<UserDoc>; onClose
           })}
         </ul>
       </div>
+    </Modal>
+  );
+}
+
+/** At-a-glance profile (click a name). Sergeant+ set the Affiliation here —
+ *  members see it on their profile but can't change it. */
+function ProfileCard({ user, roleLabel, onClose }: { user: WithId<UserDoc>; roleLabel: string; onClose: () => void }) {
+  const { firebaseUser } = useAuth();
+  const settings = useGlobalSettings();
+  const options = [...new Set([...(settings?.affiliations ?? []), ...(user.affiliation ? [user.affiliation] : [])])];
+  const [affiliation, setAffiliation] = useState(user.affiliation ?? '');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const quals = trustedQualifications(user);
+  const row = (label: string, value: React.ReactNode) => (
+    <div className="grid grid-cols-[9rem_1fr] gap-2 py-1">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="min-w-0 break-words text-watch-900">{value || <span className="text-slate-400">—</span>}</dd>
+    </div>
+  );
+
+  async function saveAffiliation() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await updateDoc(doc(db, 'users', user.id), {
+        affiliation: affiliation ? affiliation : deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+      await logAudit(firebaseUser!.uid, 'user.affiliation', 'user', user.id, `Affiliation for ${user.displayName}: ${affiliation || 'cleared'}`);
+      setMsg('Saved.');
+    } catch (err) {
+      setMsg(friendlyError(err, 'Could not save.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={busy ? () => {} : onClose} title={user.lastName ? `${user.lastName}, ${user.firstName ?? ''}` : user.displayName}>
+      <dl className="divide-y divide-watch-50 text-sm">
+        {row('Rank', user.rank)}
+        {row('Agency', user.agency)}
+        {row('Role', roleLabel)}
+        {row('Account', <Badge tone={user.status === 'active' ? 'green' : user.status === 'suspended' ? 'red' : 'slate'}>{user.status}</Badge>)}
+        {row('Sign-in email', <a className="text-bifrost-700 hover:underline" href={`mailto:${user.email}`}>{user.email}</a>)}
+        {user.notificationEmail && row('Notification email', <>{user.notificationEmail}{user.notificationEmailVerified ? '' : ' (not verified)'}</>)}
+        {row('Phone', user.phone ? <a className="text-bifrost-700 hover:underline" href={`tel:${user.phone.replace(/[^\d+]/g, '')}`}>{formatPhone(user.phone)}</a> : null)}
+        {row('Cert expires', user.instructorCertExpires ? `3/31/${certYearOf(user.instructorCertExpires)}` : null)}
+        {row('Qualifications', quals.length ? (
+          <div className="flex flex-wrap gap-1">
+            {quals.map((q) => <Badge key={q.key} tone={q.verified ? 'green' : 'amber'}>{QUALIFICATION_LABELS[q.key]}{q.verified ? '' : ' ⏳'}</Badge>)}
+          </div>
+        ) : null)}
+        {row('Member since', (user.createdAt as { toDate?: () => Date } | undefined)?.toDate?.().toLocaleDateString())}
+      </dl>
+      <div className="mt-4 rounded-md border border-watch-100 bg-watch-50 p-3">
+        <Field label="Affiliation" hint={options.length ? 'Organization holding their General Instructor certificate.' : 'Add the list under Admin → Org Settings → Affiliations.'}>
+          <div className="flex gap-2">
+            <Select value={affiliation} onChange={(e) => { setAffiliation(e.target.value); setMsg(null); }} disabled={busy}>
+              <option value="">— not set —</option>
+              {options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </Select>
+            <Button variant="secondary" disabled={busy || affiliation === (user.affiliation ?? '')} onClick={saveAffiliation}>Save</Button>
+          </div>
+        </Field>
+        {msg && <p className="mt-1 text-xs text-slate-600">{msg}</p>}
+      </div>
+      <div className="mt-4 flex justify-end"><Button variant="primary" onClick={onClose}>Close</Button></div>
     </Modal>
   );
 }

@@ -18,18 +18,18 @@ import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../../lib/firebase';
 import { useCollection, type WithId } from '../../lib/firestore';
 import { useAuth } from '../../auth/AuthContext';
-import { useRoleLabels } from '../../app/providers';
+import { useGlobalSettings, useRoleLabels } from '../../app/providers';
 import { mayActOn } from '../../lib/rbac';
 import type { AcademyDoc, QualificationKey, SessionDoc, UserDoc } from '../../types';
 import { QUALIFICATION_LABELS } from '../../types';
 import { march31, tsFromDate } from '../../lib/time';
-import { Badge, Button, Field, Input, PageHeader, TextArea } from '../../components/ui';
+import { Badge, Button, Field, Input, PageHeader, Select, TextArea } from '../../components/ui';
 import { Modal } from '../../components/Modal';
 import { logAudit } from '../sessions/audit';
 import { formatPhone } from '../../lib/format';
 import { friendlyError } from '../../lib/callableError';
 import {
-  buildTeachingIndex, CERT_CYCLE_YEARS, currentRenewalYear, lastFirstKey, renewalStatus, renewedExpiration,
+  buildNoShowIndex, buildTeachingIndex, CERT_CYCLE_YEARS, lastTaught, listedCredits, type NoShowRecord, currentRenewalYear, lastFirstKey, renewalStatus, renewedExpiration,
   type RenewalStatus, type TopicStatus,
 } from './certRenewal';
 
@@ -43,12 +43,16 @@ const shortQual = (key: QualificationKey) => QUALIFICATION_LABELS[key].replace(/
 const usDate = (d: string) => { const [y, m, day] = d.split('-').map(Number); return `${m}/${day}/${y}`; };
 const ROLE_WORD: Record<string, string> = { lead: 'Lead', assistant: 'Assistant', safety_officer: 'Safety officer' };
 
-type View = 'season' | 'ready' | 'needs' | 'expired' | 'none' | 'all';
+/** Which instructors: this renewal season (full renewal view), next year's, or everyone. */
+type Scope = 'season' | 'next' | 'all';
+type Stage = 'all' | 'ready' | 'needs';
+type SortBy = 'name' | 'affiliation' | 'expires';
 type Row = WithId<UserDoc> & { status_: RenewalStatus; sortKey: string };
 
 export function RosterPage() {
   const { firebaseUser, profile, role: myRole, platformOwner } = useAuth();
   const roleLabels = useRoleLabels();
+  const settings = useGlobalSettings();
   const [now] = useState(() => new Date());
   const season = currentRenewalYear(now);
   const { data: users, loading: usersLoading } = useCollection<UserDoc>('users', [limit(2000)]);
@@ -72,6 +76,7 @@ export function RosterPage() {
     [sessions]
   );
   const index = useMemo(() => buildTeachingIndex(sessions, now), [sessions, now]);
+  const noShows = useMemo(() => buildNoShowIndex(sessions), [sessions]);
 
   const rows: Row[] = useMemo(
     () =>
@@ -83,17 +88,23 @@ export function RosterPage() {
     [users, index, now]
   );
   const instructors = rows.filter((r) => r.status_.topics.length > 0 || r.instructorCertExpires);
-  const inSeason = (r: Row) => r.status_.expYear === season;
+  const inYear = (r: Row, y: number) => r.status_.expYear === y;
   const counts = {
-    season: instructors.filter(inSeason).length,
-    ready: instructors.filter((r) => inSeason(r) && r.status_.state === 'ready').length,
-    needs: instructors.filter((r) => inSeason(r) && r.status_.state === 'needs_teaching').length,
-    expired: instructors.filter((r) => r.instructorCertExpires && r.instructorCertExpires.toDate() < now).length,
-    none: instructors.filter((r) => r.status_.state === 'none').length,
-    all: rows.length,
+    season: instructors.filter((r) => inYear(r, season)).length,
+    ready: instructors.filter((r) => inYear(r, season) && r.status_.state === 'ready').length,
+    needs: instructors.filter((r) => inYear(r, season) && r.status_.state === 'needs_teaching').length,
+    next: instructors.filter((r) => inYear(r, season + 1)).length,
+    all: instructors.length,
   };
+  const affiliationList = useMemo(
+    () => [...new Set([...(settings?.affiliations ?? []), ...rows.map((r) => r.affiliation ?? '').filter(Boolean)])].sort(),
+    [settings, rows]
+  );
 
-  const [view, setView] = useState<View>('season');
+  const [scope, setScope] = useState<Scope>('season');
+  const [stage, setStage] = useState<Stage>('all');
+  const [affFilter, setAffFilter] = useState('');
+  const [sortBy, setSortBy] = useState<SortBy>('name');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -102,22 +113,24 @@ export function RosterPage() {
   const [suspendTargets, setSuspendTargets] = useState<WithId<UserDoc>[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const renewalView = scope === 'season';
 
   const shown = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return rows.filter((r) => {
-      if (needle && !`${r.displayName} ${r.email} ${r.agency ?? ''} ${r.rank ?? ''}`.toLowerCase().includes(needle)) return false;
-      switch (view) {
-        case 'season': return inSeason(r);
-        case 'ready': return inSeason(r) && r.status_.state === 'ready';
-        case 'needs': return inSeason(r) && r.status_.state === 'needs_teaching';
-        case 'expired': return !!r.instructorCertExpires && r.instructorCertExpires.toDate() < now;
-        case 'none': return r.status_.state === 'none' && r.status_.topics.length > 0;
-        default: return true;
-      }
+    const list = instructors.filter((r) => {
+      if (needle && !`${r.displayName} ${r.email} ${r.agency ?? ''} ${r.rank ?? ''} ${r.affiliation ?? ''}`.toLowerCase().includes(needle)) return false;
+      if (affFilter === '__none' ? !!r.affiliation : affFilter && r.affiliation !== affFilter) return false;
+      if (scope === 'next') return inYear(r, season + 1);
+      if (scope === 'all') return true;
+      if (!inYear(r, season)) return false;
+      return stage === 'all' || (stage === 'ready' ? r.status_.state === 'ready' : r.status_.state === 'needs_teaching');
     });
+    const byName = (a: Row, b: Row) => a.sortKey.localeCompare(b.sortKey, undefined, { sensitivity: 'base' });
+    if (sortBy === 'affiliation') return list.sort((a, b) => (a.affiliation ?? '\uffff').localeCompare(b.affiliation ?? '\uffff') || byName(a, b));
+    if (sortBy === 'expires') return list.sort((a, b) => (a.status_.expYear ?? 9999) - (b.status_.expYear ?? 9999) || byName(a, b));
+    return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, view, search, season, now]);
+  }, [instructors, scope, stage, affFilter, sortBy, search, season]);
 
   /** Suspend/lift: the server's rank ladder, mirrored. */
   const canSuspend = (u: WithId<UserDoc>) =>
@@ -175,17 +188,18 @@ export function RosterPage() {
     }
   }
 
-  const tile = (v: View, label: string, n: number, tone: string) => (
-    <button
-      type="button"
-      onClick={() => { setView(v); setSelected(new Set()); }}
-      aria-pressed={view === v}
-      className={`rounded-lg border px-4 py-3 text-left transition ${view === v ? 'border-bifrost-400 bg-bifrost-50 ring-2 ring-bifrost-200' : 'border-watch-100 bg-white hover:border-watch-300'}`}
-    >
-      <div className={`text-2xl font-bold ${tone}`}>{n}</div>
-      <div className="text-xs font-medium text-slate-600">{label}</div>
+  const chip = (v: Stage, label: string, n: number) => (
+    <button type="button" onClick={() => { setStage(v); setSelected(new Set()); }} aria-pressed={stage === v}
+      className={`rounded-full border px-3 py-1 text-sm ${stage === v ? 'border-bifrost-400 bg-bifrost-50 font-semibold text-bifrost-900' : 'border-watch-200 bg-white text-slate-600 hover:border-watch-300'}`}>
+      {label} <span className="tabular-nums">({n})</span>
     </button>
   );
+  const sortHeader = (key: SortBy, label: string) => (
+    <button type="button" onClick={() => setSortBy(key)} className={`uppercase tracking-wider hover:text-watch-900 ${sortBy === key ? 'text-watch-900 underline' : ''}`}>
+      {label}{sortBy === key ? ' ▾' : ''}
+    </button>
+  );
+  const cols = renewalView ? 9 : 7;
   const allShownSelected = shown.length > 0 && shown.every((r) => selected.has(r.id));
 
   return (
@@ -219,26 +233,38 @@ export function RosterPage() {
         </div>
       )}
 
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {tile('season', `Expire 3/31/${season}`, counts.season, 'text-watch-900')}
-        {tile('ready', 'Ready to renew', counts.ready, 'text-green-700')}
-        {tile('needs', 'Still need rosters', counts.needs, 'text-red-700')}
-        {tile('expired', 'Already expired', counts.expired, 'text-red-700')}
-        {tile('none', 'No expiration on file', counts.none, 'text-amber-700')}
-        {tile('all', 'All members', counts.all, 'text-slate-600')}
-      </div>
-
       <div className="mb-3 flex flex-wrap items-end gap-3">
-        <Field label="Search" className="w-72">
-          <Input placeholder="Name, email, agency…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Field label="Show" className="w-80">
+          <Select value={scope} onChange={(e) => { setScope(e.target.value as Scope); setSelected(new Set()); setOpen(null); }}>
+            <option value="season">Renewing now — expire 3/31/{season} ({counts.season})</option>
+            <option value="next">Expire 3/31/{season + 1} ({counts.next})</option>
+            <option value="all">All instructors ({counts.all})</option>
+          </Select>
         </Field>
-        <span className="pb-2 text-sm text-slate-400">{shown.length} shown · sorted by last name</span>
+        <Field label="Affiliation" className="w-64">
+          <Select value={affFilter} onChange={(e) => setAffFilter(e.target.value)}>
+            <option value="">All affiliations</option>
+            {affiliationList.map((a) => <option key={a} value={a}>{a}</option>)}
+            <option value="__none">Not set</option>
+          </Select>
+        </Field>
+        <Field label="Search" className="w-64">
+          <Input placeholder="Name, email, agency, affiliation…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </Field>
+        <span className="pb-2 text-sm text-slate-400">{shown.length} shown</span>
       </div>
+      {renewalView && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          {chip('all', 'Everyone due', counts.season)}
+          {chip('ready', 'Ready to renew', counts.ready)}
+          {chip('needs', 'Still need rosters', counts.needs)}
+        </div>
+      )}
 
       {selected.size > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-bifrost-200 bg-bifrost-50 px-3 py-2 text-sm">
           <span className="font-medium text-watch-800">{selected.size} selected</span>
-          <Button variant="secondary" disabled={busy} onClick={renewSelectedReady}>Renew those ready</Button>
+          {renewalView && <Button variant="secondary" disabled={busy} onClick={renewSelectedReady}>Renew those ready</Button>}
           <Button variant="ghost" className="text-amber-700" disabled={busy}
             onClick={() => setSuspendTargets(rows.filter((r) => selected.has(r.id) && r.status === 'active' && canSuspend(r)))}>
             Suspend selected…
@@ -255,23 +281,32 @@ export function RosterPage() {
                 <input type="checkbox" checked={allShownSelected} aria-label="Select all shown"
                   onChange={() => setSelected(allShownSelected ? new Set() : new Set(shown.map((r) => r.id)))} />
               </th>
-              <th className="px-3 py-3">Member</th>
-              <th className="px-3 py-3">Expires</th>
-              <th className="px-3 py-3">Certifications</th>
-              <th className="px-3 py-3">Renewal</th>
-              <th className="px-3 py-3">CPR card</th>
+              <th className="px-3 py-3">{sortHeader('name', 'Member')}</th>
+              <th className="px-3 py-3">{sortHeader('affiliation', 'Affiliation')}</th>
+              <th className="px-3 py-3">{sortHeader('expires', 'Expires')}</th>
+              {renewalView ? (
+                <>
+                  <th className="px-3 py-3">Certifications</th>
+                  <th className="px-3 py-3">Renewal</th>
+                  <th className="px-3 py-3">CPR card</th>
+                </>
+              ) : (
+                <th className="px-3 py-3">Last taught here</th>
+              )}
               <th className="px-3 py-3">Account</th>
               <th className="px-3 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-watch-50">
             {(usersLoading || sLoading) && shown.length === 0 && (
-              <tr><td colSpan={8} className="px-3 py-10 text-center text-slate-400">Loading members and teaching history…</td></tr>
+              <tr><td colSpan={cols} className="px-3 py-10 text-center text-slate-400">Loading members and teaching history…</td></tr>
             )}
             {shown.map((r) => {
               const st = r.status_;
               const expired = !!r.instructorCertExpires && r.instructorCertExpires.toDate() < now;
-              const isOpen = open === r.id;
+              const isOpen = renewalView && open === r.id;
+              const last = renewalView ? null : lastTaught(index, r.id);
+              const ns = noShows.get(r.id)?.length ?? 0;
               return (
                 <Fragment key={r.id}>
                   <tr className={selected.has(r.id) ? 'bg-bifrost-50/40' : isOpen ? 'bg-watch-50/60' : 'hover:bg-watch-50/50'}>
@@ -280,11 +315,13 @@ export function RosterPage() {
                         onChange={() => setSelected((p) => { const n = new Set(p); n.has(r.id) ? n.delete(r.id) : n.add(r.id); return n; })} />
                     </td>
                     <td className="px-3 py-3 align-top">
-                      <button type="button" className="text-left" onClick={() => setOpen(isOpen ? null : r.id)} aria-expanded={isOpen}>
-                        <div className="font-medium text-watch-900 hover:underline">{r.sortKey}</div>
+                      <button type="button" className="text-left" disabled={!renewalView} onClick={() => setOpen(isOpen ? null : r.id)} aria-expanded={isOpen}>
+                        <div className={`font-medium text-watch-900 ${renewalView ? 'hover:underline' : ''}`}>{r.sortKey}</div>
                         <div className="text-xs text-slate-500">{[r.rank, r.agency, roleLabels[r.role]].filter(Boolean).join(' · ')}</div>
                       </button>
+                      {ns > 0 && <div className="mt-0.5"><Badge tone="red">{ns} no-show{ns === 1 ? '' : 's'}</Badge></div>}
                     </td>
+                    <td className="px-3 py-3 align-top text-slate-600">{r.affiliation || <span className="text-slate-400">—</span>}</td>
                     <td className="whitespace-nowrap px-3 py-3 align-top">
                       {st.expYear ? (
                         <span className={expired ? 'font-semibold text-red-700' : st.expYear === season ? 'font-semibold text-amber-700' : 'text-slate-600'}>
@@ -292,6 +329,7 @@ export function RosterPage() {
                         </span>
                       ) : <span className="text-amber-700">not on file</span>}
                     </td>
+                    {renewalView ? (<>
                     <td className="px-3 py-3 align-top">
                       <div className="flex flex-wrap gap-1">
                         {st.topics.map((t) => (
@@ -311,12 +349,22 @@ export function RosterPage() {
                         : <span className="text-xs text-slate-400">—</span>}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 align-top text-xs"><CprCell u={r} now={now} /></td>
+                    </>) : (
+                      <td className="px-3 py-3 align-top">
+                        {last ? (
+                          <>
+                            <div className="tabular-nums">{usDate(last.date)}</div>
+                            <div className="text-xs text-slate-500">{last.courseName} · {classNames.get(last.academyId)?.shortName ?? 'Class'}</div>
+                          </>
+                        ) : <span className="text-slate-400">Not in Heimdall</span>}
+                      </td>
+                    )}
                     <td className="px-3 py-3 align-top">
                       <Badge tone={r.status === 'active' ? 'green' : r.status === 'suspended' ? 'red' : 'slate'}>{r.status}</Badge>
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 text-right align-top">
-                      <Button variant="ghost" onClick={() => setOpen(isOpen ? null : r.id)}>{isOpen ? 'Hide' : 'Records'}</Button>
-                      {st.expYear && (
+                      {renewalView && <Button variant="ghost" onClick={() => setOpen(isOpen ? null : r.id)}>{isOpen ? 'Hide' : 'Records'}</Button>}
+                      {renewalView && st.expYear && (
                         <Button variant={st.state === 'ready' ? 'secondary' : 'ghost'} disabled={busy} onClick={() => setRenewTarget(r)}>Renew…</Button>
                       )}
                       {r.status === 'suspended' && canSuspend(r) ? (
@@ -329,8 +377,8 @@ export function RosterPage() {
                   {isOpen && (
                     <tr className="bg-watch-50/60">
                       <td />
-                      <td colSpan={7} className="px-3 pb-4 pt-1">
-                        <RecordsPanel row={r} classNames={classNames}
+                      <td colSpan={cols - 1} className="px-3 pb-4 pt-1">
+                        <RecordsPanel row={r} classNames={classNames} noShows={noShows.get(r.id) ?? []}
                           onMarkOnFile={(topic) => setOnFileTarget({ row: r, topic })}
                           onClearOnFile={(key) => clearOnFile(r, key)} />
                       </td>
@@ -340,7 +388,7 @@ export function RosterPage() {
               );
             })}
             {!usersLoading && shown.length === 0 && (
-              <tr><td colSpan={8} className="px-3 py-10 text-center text-slate-400">No members here.</td></tr>
+              <tr><td colSpan={cols} className="px-3 py-10 text-center text-slate-400">No members here.</td></tr>
             )}
           </tbody>
         </table>
@@ -388,9 +436,10 @@ function CprCell({ u, now }: { u: WithId<UserDoc>; now: Date }) {
 /** The expanded row: every topic and the classes that satisfy it, with what
  *  staff need to pull the signed paper roster from the files. */
 function RecordsPanel({
-  row, classNames, onMarkOnFile, onClearOnFile,
+  row, classNames, noShows, onMarkOnFile, onClearOnFile,
 }: {
   row: Row;
+  noShows: NoShowRecord[];
   classNames: Map<string, WithId<AcademyDoc>>;
   onMarkOnFile: (t: TopicStatus) => void;
   onClearOnFile: (k: QualificationKey) => void;
@@ -401,7 +450,7 @@ function RecordsPanel({
     <div className="space-y-3 rounded-lg border border-watch-100 bg-white p-4">
       <div className="flex flex-wrap items-start justify-between gap-3 text-xs text-slate-600">
         <div>
-          {row.email}{row.phone ? ` · ${formatPhone(row.phone)}` : ''}
+          {row.email}{row.phone ? ` · ${formatPhone(row.phone)}` : ''}{row.affiliation ? ` · Affiliation: ${row.affiliation}` : ''}
           {st.window && <div className="mt-0.5">Counting classes taught after <strong>{usDate(st.window.from)}</strong> (their previous expiration). Pull the signed roster for each class below from the class files.</div>}
         </div>
         {st.expYear && (
@@ -428,7 +477,10 @@ function RecordsPanel({
                     <div className="flex items-center gap-2">
                       <Pill tone={t.done ? 'green' : 'red'} onFile={!t.taught && !!t.onFile}>{QUALIFICATION_LABELS[t.key]}</Pill>
                       <span className="text-slate-500">
-                        {t.taught ? `${t.credits.length} class day${t.credits.length === 1 ? '' : 's'} this cycle` : t.onFile ? 'Roster on file outside Heimdall' : 'No class taught this cycle'}
+                        {listedCredits(t).length ? `${listedCredits(t).length} class day${listedCredits(t).length === 1 ? '' : 's'} this cycle`
+                          : t.key === 'general' && t.taught ? 'No General Instructor rosters available — met through high-liability classes taught'
+                          : t.key === 'general' && !t.onFile ? 'No General Instructor rosters available'
+                          : t.onFile ? 'Roster on file outside Heimdall' : 'No class taught this cycle'}
                       </span>
                     </div>
                     {st.expYear && (t.onFile
@@ -442,7 +494,7 @@ function RecordsPanel({
                   )}
                 </td>
               </tr>
-              {t.credits.map((c) => {
+              {listedCredits(t).map((c) => {
                 const a = classNames.get(c.academyId);
                 return (
                   <tr key={`${c.date}-${c.academyId}-${c.courseName}`} className="align-top">
@@ -451,16 +503,19 @@ function RecordsPanel({
                     <td className="truncate px-2 py-1" title={c.courseName}>{c.courseName}</td>
                     <td className="px-2 py-1">{a?.shortName || a?.name || '—'}</td>
                     <td className="truncate px-2 py-1 tabular-nums" title={a?.sequenceNo}>{a?.sequenceNo || '—'}</td>
-                    <td className="px-2 py-1">
-                      {ROLE_WORD[c.role] ?? c.role}
-                      {c.viaTopic && <span className="text-slate-500"> · {shortQual(c.viaTopic)} class</span>}
-                    </td>
+                    <td className="px-2 py-1">{ROLE_WORD[c.role] ?? c.role}</td>
                   </tr>
                 );
               })}
             </tbody>
           ))}
         </table>
+      )}
+      {noShows.length > 0 && (
+        <div className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-900">
+          <span className="font-semibold">No-shows recorded:</span>{' '}
+          {noShows.map((n) => `${usDate(n.date)} ${n.courseName} (${classNames.get(n.academyId)?.shortName ?? 'class'})`).join(' · ')}
+        </div>
       )}
     </div>
   );
