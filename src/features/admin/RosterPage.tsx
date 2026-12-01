@@ -30,7 +30,7 @@ import { formatPhone } from '../../lib/format';
 import { friendlyError } from '../../lib/callableError';
 import {
   buildTeachingIndex, CERT_CYCLE_YEARS, currentRenewalYear, lastFirstKey, renewalStatus, renewedExpiration,
-  type RenewalStatus, type TeachingCredit, type TopicStatus,
+  type RenewalStatus, type TopicStatus,
 } from './certRenewal';
 
 const setUserSuspension = httpsCallable<{ uid: string; suspended: boolean; reason?: string }, { ok: boolean }>(
@@ -66,7 +66,7 @@ export function RosterPage() {
     [earliestYear]
   );
   const { data: academies } = useCollection<AcademyDoc>('academies');
-  const classNames = useMemo(() => new Map(academies.map((a) => [a.id, a.shortName || a.name])), [academies]);
+  const classNames = useMemo(() => new Map(academies.map((a) => [a.id, a] as const)), [academies]);
   const historyStart = useMemo(
     () => sessions.reduce<Date | null>((min, s) => (!min || s.start.toDate() < min ? s.start.toDate() : min), null),
     [sessions]
@@ -385,68 +385,83 @@ function CprCell({ u, now }: { u: WithId<UserDoc>; now: Date }) {
   return <span className={d < now ? 'font-medium text-red-700' : soon ? 'font-medium text-amber-700' : 'text-slate-600'}>{d.toLocaleDateString()}{d < now ? ' · expired' : soon ? ' · soon' : ''}</span>;
 }
 
-/** The expanded row: every topic, the classes that count, and their rosters. */
+/** The expanded row: every topic and the classes that satisfy it, with what
+ *  staff need to pull the signed paper roster from the files. */
 function RecordsPanel({
   row, classNames, onMarkOnFile, onClearOnFile,
 }: {
   row: Row;
-  classNames: Map<string, string>;
+  classNames: Map<string, WithId<AcademyDoc>>;
   onMarkOnFile: (t: TopicStatus) => void;
   onClearOnFile: (k: QualificationKey) => void;
 }) {
   const st = row.status_;
-  const rosterLink = (c: TeachingCredit) => `/roster/day/print/${c.academyId}/${c.date}?course=${encodeURIComponent(c.courseName)}`;
+  const th = 'px-2 py-1.5 text-left font-semibold';
   return (
     <div className="space-y-3 rounded-lg border border-watch-100 bg-white p-4">
       <div className="flex flex-wrap items-start justify-between gap-3 text-xs text-slate-600">
         <div>
           {row.email}{row.phone ? ` · ${formatPhone(row.phone)}` : ''}
-          {st.window && <div className="mt-0.5">Counting classes taught after <strong>{usDate(st.window.from)}</strong> (their previous expiration).</div>}
+          {st.window && <div className="mt-0.5">Counting classes taught after <strong>{usDate(st.window.from)}</strong> (their previous expiration). Pull the signed roster for each class below from the class files.</div>}
         </div>
-        {st.topics.some((t) => t.taught) && (
+        {st.expYear && (
           <Link to={`/admin/cert-records/${row.id}`} target="_blank" rel="noopener" className="rounded-md border border-bifrost-300 px-3 py-1.5 text-sm font-medium text-bifrost-800 hover:bg-bifrost-50">
             Print renewal packet
           </Link>
         )}
       </div>
-      {st.topics.length === 0 && <p className="text-sm text-slate-500">No verified instructor certifications.</p>}
-      {st.topics.map((t) => (
-        <div key={t.key} className="rounded-md border border-watch-50 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Pill tone={t.done ? 'green' : 'red'} onFile={!t.taught && !!t.onFile}>{QUALIFICATION_LABELS[t.key]}</Pill>
-              <span className="text-xs text-slate-500">
-                {t.taught ? `${t.credits.length} class day${t.credits.length === 1 ? '' : 's'} taught this cycle` : t.onFile ? 'Roster on file outside Heimdall' : 'No class taught this cycle'}
-              </span>
-            </div>
-            {st.expYear && (t.onFile
-              ? <button type="button" className="text-xs text-slate-500 hover:underline" onClick={() => onClearOnFile(t.key)}>Remove “on file”</button>
-              : !t.taught && <Button variant="ghost" onClick={() => onMarkOnFile(t)}>Mark roster on file…</Button>)}
-          </div>
-          {t.onFile && (
-            <p className="mt-1 text-xs text-slate-600">
-              📎 Marked by {t.onFile.byName}{t.onFile.at ? ` on ${t.onFile.at.toDate().toLocaleDateString()}` : ''}{t.onFile.note ? ` — ${t.onFile.note}` : ''}
-            </p>
-          )}
-          {t.credits.length > 0 && (
-            <table className="mt-2 w-full text-xs">
-              <tbody className="divide-y divide-watch-50">
-                {t.credits.map((c) => (
-                  <tr key={`${c.date}-${c.academyId}-${c.courseName}`}>
-                    <td className="py-1 pr-3 tabular-nums">{usDate(c.date)}</td>
-                    <td className="py-1 pr-3">{c.courseName}</td>
-                    <td className="py-1 pr-3 text-slate-500">{classNames.get(c.academyId) ?? 'Class'}</td>
-                    <td className="py-1 pr-3 text-slate-500">{ROLE_WORD[c.role] ?? c.role}</td>
-                    <td className="py-1 text-right">
-                      <Link to={rosterLink(c)} target="_blank" rel="noopener" className="text-bifrost-700 hover:underline">Print roster</Link>
+      {st.topics.length === 0 ? (
+        <p className="text-sm text-slate-500">No verified instructor certifications.</p>
+      ) : (
+        <table className="w-full table-fixed text-xs">
+          <colgroup>
+            <col className="w-[13%]" /><col className="w-[11%]" /><col className="w-[30%]" /><col className="w-[12%]" /><col className="w-[16%]" /><col className="w-[18%]" />
+          </colgroup>
+          <thead className="border-b border-watch-100 text-[11px] uppercase tracking-wider text-watch-600">
+            <tr><th className={th}>Date</th><th className={th}>Time</th><th className={th}>Course</th><th className={th}>Class</th><th className={th}>Course seq. #</th><th className={th}>Taught as</th></tr>
+          </thead>
+          {st.topics.map((t) => (
+            <tbody key={t.key} className="border-b border-watch-50">
+              <tr className="bg-watch-50/70">
+                <td colSpan={6} className="px-2 py-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Pill tone={t.done ? 'green' : 'red'} onFile={!t.taught && !!t.onFile}>{QUALIFICATION_LABELS[t.key]}</Pill>
+                      <span className="text-slate-500">
+                        {t.taught ? `${t.credits.length} class day${t.credits.length === 1 ? '' : 's'} this cycle` : t.onFile ? 'Roster on file outside Heimdall' : 'No class taught this cycle'}
+                      </span>
+                    </div>
+                    {st.expYear && (t.onFile
+                      ? <button type="button" className="text-slate-500 hover:underline" onClick={() => onClearOnFile(t.key)}>Remove “on file”</button>
+                      : !t.taught && <Button variant="ghost" onClick={() => onMarkOnFile(t)}>Mark roster on file…</Button>)}
+                  </div>
+                  {t.onFile && (
+                    <div className="mt-1 text-slate-600">
+                      📎 Marked by {t.onFile.byName}{t.onFile.at ? ` on ${t.onFile.at.toDate().toLocaleDateString()}` : ''}{t.onFile.note ? ` — ${t.onFile.note}` : ''}
+                    </div>
+                  )}
+                </td>
+              </tr>
+              {t.credits.map((c) => {
+                const a = classNames.get(c.academyId);
+                return (
+                  <tr key={`${c.date}-${c.academyId}-${c.courseName}`} className="align-top">
+                    <td className="px-2 py-1 tabular-nums">{usDate(c.date)}</td>
+                    <td className="px-2 py-1 tabular-nums">{c.startTime}–{c.endTime}</td>
+                    <td className="truncate px-2 py-1" title={c.courseName}>{c.courseName}</td>
+                    <td className="px-2 py-1">{a?.shortName || a?.name || '—'}</td>
+                    <td className="truncate px-2 py-1 tabular-nums" title={a?.sequenceNo}>{a?.sequenceNo || '—'}</td>
+                    <td className="px-2 py-1">
+                      {ROLE_WORD[c.role] ?? c.role}
+                      {c.viaTopic && <span className="text-slate-500"> · {shortQual(c.viaTopic)} class</span>}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      ))}
+                );
+              })}
+            </tbody>
+          ))}
+        </table>
+      )}
     </div>
   );
 }

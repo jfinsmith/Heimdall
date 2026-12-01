@@ -31,16 +31,27 @@ describe('teaching credits', () => {
   it('credits only past, live lead/assistant/safety slots, by the certification the slot requires', () => {
     expect([...index.get('amy')!.keys()].sort()).toEqual(['general', 'handgun']);
     expect(index.get('amy')!.get('handgun')).toHaveLength(1);
+    expect(index.get('amy')!.get('general')).toHaveLength(2); // Ethics + the handgun day
     expect(index.get('bo')!.get('handgun')![0]).toMatchObject({ role: 'assistant', date: '2026-09-01' });
+  });
+
+  it('a high-liability class also counts for General Instructor, never the other way round', () => {
+    const idx = buildTeachingIndex([
+      sess('h', [2026, 9, 2], [slot('lead', 'dt', ['cy'])], { courseName: 'Defensive Tactics' }),
+      sess('g', [2026, 9, 3], [slot('lead', 'general', ['di'])], { courseName: 'Ethics' }),
+    ], NOW);
+    expect(idx.get('cy')!.get('general')![0]).toMatchObject({ courseName: 'Defensive Tactics', viaTopic: 'dt', startTime: '0800', endTime: '1600' });
+    expect(renewalStatus(user(['general', 'dt'], 2027), idx, 'cy', NOW).state).toBe('ready');
+    expect(renewalStatus(user(['general', 'dt'], 2027), idx, 'di', NOW)).toMatchObject({ state: 'needs_teaching', missing: 1 });
   });
 
   it('is ready only when every verified certification has a class taught this cycle', () => {
     const amy = renewalStatus(user(['general', 'handgun', 'role_player'], 2027), index, 'amy', NOW);
     expect(amy).toMatchObject({ state: 'ready', expYear: 2027, missing: 0, window: { from: '2023-03-31', to: '2026-12-01' } });
     expect(amy.topics.map((t) => t.key)).toEqual(['general', 'handgun']); // role player is not a certification
-    const bo = renewalStatus(user(['general', 'handgun'], 2027, ['dt']), index, 'bo', NOW);
+    const bo = renewalStatus(user(['general', 'handgun', 'vehicle_ops'], 2027, ['dt']), index, 'bo', NOW);
     expect(bo).toMatchObject({ state: 'needs_teaching', missing: 1, unverified: ['dt'] });
-    expect(bo.topics.find((t) => t.key === 'general')!.taught).toBe(false);
+    expect(bo.topics.find((t) => t.key === 'general')!.taught).toBe(true); // via the handgun day
   });
 
   it('a class taught before the previous expiration does not count', () => {

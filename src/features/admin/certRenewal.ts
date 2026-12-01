@@ -9,7 +9,9 @@
  * safety-officer slot that REQUIRES that certification, on a class day that has
  * already happened and was not cancelled. The slot's requirement is what ties a
  * class to a certification, so a Handgun range day credits Handgun and a
- * classroom course credits General Instructor.
+ * classroom course credits General Instructor. A class in a HIGH-LIABILITY
+ * topic (Handgun, Carbine, DT, Vehicle Ops, First Aid) also counts toward
+ * General Instructor; a General class never counts toward a high-liability one.
  */
 import type { WithId } from '../../lib/firestore';
 import type { CertRecordOnFile, QualificationKey, SessionDoc, SlotRole, UserDoc } from '../../types';
@@ -29,7 +31,16 @@ export interface TeachingCredit {
   date: string;
   courseName: string;
   role: SlotRole;
+  /** Clock times, e.g. "0800" / "1700" — to find the paper roster. */
+  startTime: string;
+  endTime: string;
+  /** Set on a General Instructor credit earned through a high-liability class. */
+  viaTopic?: QualificationKey;
 }
+
+/** High-liability certifications: teaching one also counts for General Instructor. */
+export const HIGH_LIABILITY_QUALS: QualificationKey[] = ['handgun', 'carbine', 'dt', 'vehicle_ops', 'first_aid'];
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
 
 /** Every past, live teaching slot per member, by the certification it required. */
 export type TeachingIndex = Map<string, Map<QualificationKey, TeachingCredit[]>>;
@@ -39,17 +50,29 @@ export function buildTeachingIndex(sessions: WithId<SessionDoc>[], now: Date = n
   for (const s of sessions) {
     if (s.kind === 'lunch' || s.status === 'cancelled' || !s.end || s.end.toDate() > now) continue;
     const date = localDateStr(s.start.toDate());
+    const startTime = hhmm(s.start.toDate());
+    const endTime = hhmm(s.end.toDate());
     for (const slot of s.roleSlots ?? []) {
       const key = slot.requiredQualificationKey;
       if (!key || !TEACHING_ROLES.includes(slot.role)) continue;
+      const keys: [QualificationKey, QualificationKey | undefined][] = [[key, undefined]];
+      if (HIGH_LIABILITY_QUALS.includes(key)) keys.push(['general', key]);
       for (const uid of slot.filledBy ?? []) {
         let byKey = index.get(uid);
         if (!byKey) index.set(uid, (byKey = new Map()));
-        const list = byKey.get(key) ?? [];
-        // One credit per class day per topic, however many blocks that day.
-        if (!list.some((c) => c.date === date && c.academyId === s.academyId && c.courseName === s.courseName)) {
-          list.push({ sessionId: s.id, academyId: s.academyId, date, courseName: s.courseName, role: slot.role });
-          byKey.set(key, list);
+        for (const [k, via] of keys) {
+          const list = byKey.get(k) ?? [];
+          // One credit per class day per course, however many blocks that day;
+          // the day's span widens to cover them all.
+          const same = list.find((c) => c.date === date && c.academyId === s.academyId && c.courseName === s.courseName);
+          if (same) {
+            if (startTime < same.startTime) same.startTime = startTime;
+            if (endTime > same.endTime) same.endTime = endTime;
+            if (!via) same.viaTopic = undefined;
+            continue;
+          }
+          list.push({ sessionId: s.id, academyId: s.academyId, date, courseName: s.courseName, role: slot.role, startTime, endTime, ...(via ? { viaTopic: via } : {}) });
+          byKey.set(k, list);
         }
       }
     }
