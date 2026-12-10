@@ -112,7 +112,8 @@ async function seed() {
   });
   set('sessions/s1', session({
     start: at(1, '07:00'), end: at(1, '16:00'), status: 'open', includesTest: true,
-    notes: 'Private note: call 555-222-3333',
+    notes: 'Scenarios — building search',
+    lunchStart: '12:00', lunchMinutes: 60, lunchCountsTowardHours: true,
     roleSlots: [
       { slotId: 'L', role: 'lead', count: 1, filledBy: ['alice'], requiredQualificationKey: 'firearms' },
       { slotId: 'A', role: 'assistant', count: 2, filledBy: ['carol'] },
@@ -125,7 +126,7 @@ async function seed() {
   set('sessions/s3', session({ orgId: BETA, academyId: 'aB', start: at(1, '07:00'), end: at(1, '08:00'), status: 'open' }));
   set('sessions/s4', session({ kind: 'lunch', start: at(1, '12:00'), end: at(1, '13:00'), status: 'draft' }));
   set('sessions/s5', session({ start: at(2, '07:00'), end: at(2, '08:00'), status: 'cancelled', roleSlots: [{ slotId: 'L', role: 'lead', count: 1, filledBy: [] }] }));
-  set('sessions/s6', session({ courseName: 'Defensive Tactics', start: at(3, '08:00'), end: at(3, '12:00'), status: 'fully_staffed', roleSlots: [{ slotId: 'L', role: 'lead', count: 1, filledBy: ['bob'] }] }));
+  set('sessions/s6', session({ countsTowardFdle: false, courseName: 'Defensive Tactics', start: at(3, '08:00'), end: at(3, '12:00'), status: 'fully_staffed', roleSlots: [{ slotId: 'L', role: 'lead', count: 1, filledBy: ['bob'] }] }));
   set('sessions/s7', session({ courseName: 'Vehicle Ops', start: at(4, '08:00'), end: at(4, '12:00'), status: 'scheduled', roleSlots: [{ slotId: 'L', role: 'lead', count: 1, filledBy: [] }] }));
   set('sessions/s8', session({ start: at(400, '08:00'), end: at(400, '09:00'), status: 'open' })); // outside the window
   set('assignments/s1_alice', { orgId: ORG, uid: 'alice', sessionId: 's1', academyId: 'aA', role: 'lead', status: 'confirmed', courseName: 'Firearms', start: at(1, '07:00'), end: at(1, '16:00') });
@@ -158,8 +159,9 @@ describe.skipIf(!hasEmulators)('Viewer — server functions', () => {
       const a = res.academies[0];
       expect(a.cadets).toEqual({ enrolled: 2, blockTakers: 1, graduated: 1, separated: 2 });
       expect(a.coordinators).toEqual(['Carol Cole']);
-      // Sessions in the window: no lunch placeholder, no template/other-org, nothing past the range.
-      expect(res.sessions.map((s: any) => s.id)).toEqual(['s1', 's5', 's6', 's7']);
+      // Sessions in the window, lunch blocks included; no template/other-org, nothing past the range.
+      expect(res.sessions.map((s: any) => s.id)).toEqual(['s1', 's4', 's5', 's6', 's7']);
+      expect(res.sessions[1]).toMatchObject({ kind: 'lunch', staffing: 'break', start: '12:00', end: '13:00' });
       const s1 = res.sessions[0];
       expect(s1).toMatchObject({ course: 'Firearms', academy: 'LE 133', room: 'Range 2', start: '07:00', end: '16:00', test: true, staffing: 'understaffed', openSeats: 1 });
       expect(s1.slots).toEqual([
@@ -167,16 +169,25 @@ describe.skipIf(!hasEmulators)('Viewer — server functions', () => {
         { role: 'assistant', requiredQualification: null, needed: 2, filled: [{ name: 'Carol Cole', awaitingConfirmation: false }], open: 1, waitlist: 1 },
       ]);
       expect(s1.writeIns).toEqual([{ name: 'Walt Writein', role: 'assistant' }]);
-      expect(res.sessions.map((s: any) => s.staffing)).toEqual(['understaffed', 'cancelled', 'fully_staffed', 'not_open']);
+      // What the builder shows on the block: notes, the lunch carve-out and its "counts toward hours" box.
+      expect(s1).toMatchObject({
+        kind: 'session', notes: 'Scenarios — building search', highLiability: true, countsTowardProgramHours: true,
+        lunch: { start: '12:00', end: '13:00', minutes: 60, countsTowardHours: true },
+      });
+      expect(res.sessions.find((s: any) => s.id === 's6')).toMatchObject({ countsTowardProgramHours: false, lunch: null });
+      expect(res.sessions.map((s: any) => s.staffing)).toEqual(['understaffed', 'break', 'cancelled', 'fully_staffed', 'not_open']);
+      // Pay-period inputs: the class's WHOLE schedule (beyond the window), cancelled blocks left out.
+      expect(a.pay).toHaveLength(5);
+      expect(res.payRules).toEqual({ target: 85, holidayPayHours: 8.5, observedHolidays: [] });
       expect(res.totals).toEqual({ sessions: 3, understaffed: 1, fullyStaffed: 1, notOpen: 1, cancelled: 1, openSeats: 2 });
     });
 
-    it('returns NO personal data: no contact details, birth dates, IDs, feed links, notes or cadet names', async () => {
+    it('returns NO personal data: no contact details, birth dates, IDs, feed links or cadet names', async () => {
       const res = await callable('getViewerStaffing').run(req(viewerAuth()));
       const text = JSON.stringify(res);
       for (const secret of [
         '555-', '1985-02-03', '1979-07-07', '1999-09-09', 'private@example.com', 'feedtoken-secret', 'secret-card',
-        'CJIS-SECRET', 'SID-SECRET', 'Mom Secret', 'Secretname', 'Private note', 'JOINSECRET', 'Deputy', 'PSO',
+        'CJIS-SECRET', 'SID-SECRET', 'Mom Secret', 'Secretname', 'JOINSECRET', 'Deputy', 'PSO',
       ]) {
         expect(text, `response must not contain "${secret}"`).not.toContain(secret);
       }
@@ -185,7 +196,7 @@ describe.skipIf(!hasEmulators)('Viewer — server functions', () => {
         if (Array.isArray(v)) v.forEach(collect);
         else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { keys.add(k); collect(x); }
       })(res);
-      for (const k of ['email', 'phone', 'dob', 'icsToken', 'cprCardUrl', 'cjis', 'studentId', 'emergencyName', 'emergencyPhone', 'notes', 'uid', 'rank', 'agency', 'address']) {
+      for (const k of ['email', 'phone', 'dob', 'icsToken', 'cprCardUrl', 'cjis', 'studentId', 'emergencyName', 'emergencyPhone', 'uid', 'rank', 'agency', 'address']) {
         expect(keys.has(k), `response must not have a "${k}" field`).toBe(false);
       }
     });

@@ -11,9 +11,15 @@
  * each session's `hours`. PSO assignments are typically used to top a short
  * pay period up to 85.
  */
-import type { Timestamp } from 'firebase/firestore';
-import type { SessionDoc } from '../types';
-import type { WithId } from './firestore';
+import { observedHolidayDatesInRange } from './holidays';
+
+/** What pay-period math needs from a session (a SessionDoc, or the Viewer's
+ *  date-only copy of one). */
+export interface PaySession {
+  start: { toDate(): Date };
+  hours?: number;
+  status: string;
+}
 
 export const DEFAULT_PAY_PERIOD_TARGET = 85;
 
@@ -50,6 +56,8 @@ export interface PayPeriod {
   week1Hours: number;
   week2Hours: number;
   totalHours: number;
+  /** Observed-holiday pay included in totalHours. */
+  holidayHours: number;
   sessionCount: number;
 }
 
@@ -60,7 +68,7 @@ export interface PayPeriod {
  * pay (8.5 hrs) on a paid day off.
  */
 export function groupPayPeriods(
-  sessions: WithId<SessionDoc>[],
+  sessions: PaySession[],
   extraBlocks: { date: Date; hours: number }[] = []
 ): PayPeriod[] {
   const map = new Map<string, PayPeriod>();
@@ -71,7 +79,7 @@ export function groupPayPeriods(
     if (!pp) {
       const end = new Date(ppStart);
       end.setDate(end.getDate() + 14);
-      pp = { key, start: ppStart, end, week1Hours: 0, week2Hours: 0, totalHours: 0, sessionCount: 0 };
+      pp = { key, start: ppStart, end, week1Hours: 0, week2Hours: 0, totalHours: 0, holidayHours: 0, sessionCount: 0 };
       map.set(key, pp);
     }
     return pp;
@@ -86,15 +94,41 @@ export function groupPayPeriods(
 
   for (const s of sessions) {
     if (s.status === 'cancelled') continue;
-    const start = (s.start as Timestamp).toDate();
+    const start = s.start.toDate();
     const pp = ensure(start);
     addToWeek(pp, start, s.hours || 0);
     pp.sessionCount += 1;
   }
   for (const b of extraBlocks) {
-    addToWeek(ensure(b.date), b.date, b.hours);
+    const pp = ensure(b.date);
+    addToWeek(pp, b.date, b.hours);
+    pp.holidayHours += b.hours;
   }
   return [...map.values()].sort((a, b) => a.start.getTime() - b.start.getTime());
+}
+
+/**
+ * An academy's pay periods exactly as the builder shows them: every
+ * non-cancelled session plus `holidayPayHours` for each observed holiday in the
+ * WHOLE pay periods the academy touches (a class starting the day after a
+ * Monday holiday still gets that Monday's credit). The single source for both
+ * the academy builder and the read-only Viewer page.
+ */
+export function academyPayPeriods(
+  sessions: PaySession[],
+  academyStart: Date,
+  academyEnd: Date,
+  observedHolidays: Set<string>,
+  holidayPayHours: number
+): PayPeriod[] {
+  let holidays: { date: Date; hours: number }[] = [];
+  if (observedHolidays.size > 0) {
+    const spanStart = payPeriodStart(academyStart);
+    const spanEnd = payPeriodStart(academyEnd);
+    spanEnd.setDate(spanEnd.getDate() + 14); // exclusive end of the last period
+    holidays = observedHolidayDatesInRange(spanStart, spanEnd, observedHolidays).map((date) => ({ date, hours: holidayPayHours }));
+  }
+  return groupPayPeriods(sessions, holidays);
 }
 
 /** Round to the nearest quarter hour for clean display. */

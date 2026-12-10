@@ -6,7 +6,9 @@
  * names, roles, counts and schedule facts ONLY. Member and cadet records hold
  * phone numbers, birth dates, ID numbers and calendar-feed links; none of that
  * is ever copied into the response (every field below is picked explicitly).
- * Session notes are left out too: staff can type anything into them.
+ * Session NOTES are included (the owner asked for them, Dec 2026: the Viewer
+ * reviews schedules), as are lunch breaks, working lunches and the inputs for
+ * the builder's own pay-period totals.
  *
  * Who may call: an active Viewer of the org, or the platform owner (to preview
  * exactly what the Viewer sees). Scope: the caller's own org.
@@ -26,7 +28,7 @@ import { addDays, daysBetween, localDate, localDay, localMidnightMs, localStamp,
 export const VIEWER_DEFAULT_DAYS = 60;
 export const VIEWER_MAX_DAYS = 180;
 
-type StaffingState = 'cancelled' | 'fully_staffed' | 'understaffed' | 'not_open';
+type StaffingState = 'cancelled' | 'fully_staffed' | 'understaffed' | 'not_open' | 'break';
 
 export interface ViewerSlot {
   role: string;
@@ -38,6 +40,8 @@ export interface ViewerSlot {
 }
 export interface ViewerSession {
   id: string;
+  /** 'lunch' = a standalone lunch/break block (never staffed, no hours). */
+  kind: 'session' | 'lunch';
   academyId: string;
   academy: string;
   date: string;
@@ -50,6 +54,14 @@ export interface ViewerSession {
   hours: number;
   status: string;
   test: boolean;
+  /** Free text from the builder's Notes box. */
+  notes: string;
+  highLiability: boolean;
+  /** "Counts toward program hours" box (curriculum coverage). */
+  countsTowardProgramHours: boolean;
+  /** Lunch carved out of THIS block, or null. countsTowardHours = the
+   *  "lunch counts toward hours" box (a working lunch). */
+  lunch: { start: string; end: string; minutes: number; countsTowardHours: boolean } | null;
   staffing: StaffingState;
   openSeats: number;
   slots: ViewerSlot[];
@@ -67,6 +79,9 @@ export interface ViewerAcademy {
   cadets: { enrolled: number; blockTakers: number; graduated: number; separated: number };
   sessionsInRange: number;
   openSeatsInRange: number;
+  /** Every non-cancelled block of the class (date + hours only) — the input to
+   *  the builder's pay-period math, which the page runs as-is. */
+  pay: { date: string; hours: number }[];
 }
 export interface ViewerStaffing {
   orgName: string;
@@ -75,6 +90,8 @@ export interface ViewerStaffing {
   academies: ViewerAcademy[];
   sessions: ViewerSession[];
   totals: { sessions: number; understaffed: number; fullyStaffed: number; notOpen: number; cancelled: number; openSeats: number };
+  /** Org pay settings the builder uses, so totals match it exactly. */
+  payRules: { target: number; holidayPayHours: number; observedHolidays: string[] };
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
@@ -176,13 +193,13 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
       .get();
     const sessionDocs = sessSnap.docs.filter((d) => {
       const s = d.data();
-      return academyById.has(str(s.academyId)) && s.kind !== 'lunch' && ms(s.start) != null && ms(s.end) != null;
+      return academyById.has(str(s.academyId)) && ms(s.start) != null && ms(s.end) != null;
     });
 
     // Sign-ups: names, pending reservations and waitlists (no extra PII).
     const signupsBySession = new Map<string, DocumentData[]>();
     await inChunks(sessionDocs, 25, async (d) => {
-      if (d.data().status === 'cancelled') return;
+      if (d.data().status === 'cancelled' || d.data().kind === 'lunch') return;
       const snap = await d.ref.collection('signups').get();
       signupsBySession.set(d.id, snap.docs.map((x) => ({ ...x.data(), uid: x.id })));
     });
@@ -213,6 +230,7 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
       const signups = signupsBySession.get(d.id) ?? [];
       const pending = new Set(signups.filter((x) => x.status === 'confirmed' && x.reservationState === 'pending').map((x) => x.uid));
       const cancelled = s.status === 'cancelled';
+      const isLunch = s.kind === 'lunch';
       const slots: ViewerSlot[] = ((s.roleSlots ?? []) as DocumentData[]).map((slot) => {
         const filledBy = ((slot.filledBy ?? []) as unknown[]).filter((u): u is string => typeof u === 'string');
         const needed = Math.max(0, num(slot.count));
@@ -226,7 +244,9 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
         };
       });
       const openSeats = slots.reduce((n, sl) => n + sl.open, 0);
-      const staffing: StaffingState = cancelled
+      const staffing: StaffingState = isLunch
+        ? 'break'
+        : cancelled
         ? 'cancelled'
         : openSeats === 0
           ? 'fully_staffed'
@@ -234,8 +254,19 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
             ? 'not_open'
             : 'understaffed';
       const academy = academyById.get(str(s.academyId))!;
+      // Per-block lunch carve-out (lunchStart is the local "HH:mm" of the class day).
+      const lunchMin = num(s.lunchMinutes);
+      const lunchStart = /^\d{1,2}:\d{2}$/.test(str(s.lunchStart)) ? str(s.lunchStart).padStart(5, '0') : '';
+      let lunch: ViewerSession['lunch'] = null;
+      if (!isLunch && lunchMin > 0 && lunchStart) {
+        const [h, m] = lunchStart.split(':').map(Number);
+        const endMin = h * 60 + m + lunchMin;
+        const end = `${String(Math.floor(endMin / 60) % 24).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
+        lunch = { start: lunchStart, end, minutes: lunchMin, countsTowardHours: s.lunchCountsTowardHours === true };
+      }
       return {
         id: d.id,
+        kind: isLunch ? 'lunch' : 'session',
         academyId: str(s.academyId),
         academy: str(academy.shortName) || str(academy.name),
         date: localDate(startAt),
@@ -248,6 +279,10 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
         hours: num(s.hours),
         status: str(s.status),
         test: s.includesTest === true,
+        notes: str(s.notes),
+        highLiability: s.highLiability === true,
+        countsTowardProgramHours: !isLunch && s.countsTowardFdle !== false,
+        lunch,
         staffing,
         openSeats,
         slots,
@@ -266,7 +301,13 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
         roster.where('status', '==', 'graduated').count().get(),
         roster.where('status', 'in', ['withdrawn', 'dismissed']).count().get(),
       ]);
-      const mine = sessions.filter((s) => s.academyId === id);
+      const mine = sessions.filter((s) => s.academyId === id && s.kind !== 'lunch');
+      // Whole schedule, not just the window: pay periods straddle its edges.
+      const all = await db.collection('sessions').where('orgId', '==', orgId).where('academyId', '==', id).get();
+      const pay = all.docs
+        .map((x) => x.data())
+        .filter((x) => x.status !== 'cancelled' && ms(x.start) != null)
+        .map((x) => ({ date: localDate(ms(x.start)!), hours: num(x.hours) }));
       const startAt = ms(a.startDate);
       const endAt = ms(a.endDate);
       return {
@@ -286,12 +327,13 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
         },
         sessionsInRange: mine.length,
         openSeatsInRange: mine.reduce((n, s) => n + s.openSeats, 0),
+        pay,
       };
     });
     academies.sort((x, y) => x.startDate.localeCompare(y.startDate) || x.name.localeCompare(y.name));
 
     const settings = (await db.doc(`settings/${orgId}`).get()).data();
-    const live = sessions.filter((s) => s.staffing !== 'cancelled');
+    const live = sessions.filter((s) => s.staffing !== 'cancelled' && s.kind !== 'lunch');
     return {
       orgName: str(settings?.orgName) || str(org?.legalName) || orgId,
       generatedAt: localStamp(Date.now()),
@@ -303,8 +345,13 @@ export const getViewerStaffing = onCall<{ from?: string; to?: string; academyId?
         understaffed: live.filter((s) => s.staffing === 'understaffed').length,
         fullyStaffed: live.filter((s) => s.staffing === 'fully_staffed').length,
         notOpen: live.filter((s) => s.staffing === 'not_open').length,
-        cancelled: sessions.length - live.length,
+        cancelled: sessions.filter((s) => s.staffing === 'cancelled').length,
         openSeats: live.reduce((n, s) => n + s.openSeats, 0),
+      },
+      payRules: {
+        target: typeof settings?.payPeriodTargetHours === 'number' ? settings.payPeriodTargetHours : 85,
+        holidayPayHours: typeof settings?.holidayPayHours === 'number' ? settings.holidayPayHours : 8.5,
+        observedHolidays: Array.isArray(settings?.observedHolidays) ? settings.observedHolidays.filter((x: unknown) => typeof x === 'string') : [],
       },
     };
   }

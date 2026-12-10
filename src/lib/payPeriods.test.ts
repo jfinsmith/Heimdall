@@ -1,7 +1,7 @@
 /** 14-day pay periods anchored to Mon Jan 5 2026, plus holiday-pay credit. */
 import { describe, it, expect } from 'vitest';
 import { Timestamp } from 'firebase/firestore';
-import { groupPayPeriods, payPeriodStart, q } from './payPeriods';
+import { academyPayPeriods, groupPayPeriods, payPeriodStart, q } from './payPeriods';
 import type { SessionDoc } from '../types';
 import type { WithId } from './firestore';
 
@@ -74,5 +74,27 @@ describe('groupPayPeriods', () => {
 describe('q', () => {
   it('rounds to the nearest quarter hour', () => {
     expect([q(1.1), q(1.13), q(84.99), q(0)]).toEqual([1, 1.25, 85, 0]);
+  });
+});
+
+describe('academyPayPeriods — the builder total, shared with the Viewer page', () => {
+  // Jan 2026: MLK (Mon Jan 19) observed; the class starts Tue Jan 20.
+  const sessions = [
+    session('a', new Date(2026, 0, 20, 7), 8.5),
+    session('b', new Date(2026, 0, 21, 7), 9),
+    session('x', new Date(2026, 0, 22, 7), 8, 'cancelled'),
+  ];
+  it('adds observed-holiday pay across the whole pay period, even before the class starts', () => {
+    const [pp] = academyPayPeriods(sessions as never, new Date(2026, 0, 20), new Date(2026, 0, 30), new Set(['mlk']), 8.5);
+    expect(pp).toMatchObject({ key: '2026-01-19', holidayHours: 8.5, totalHours: 26 });
+  });
+  it('date-only inputs (what the Viewer gets) give the same totals as session timestamps', () => {
+    const dateOnly = sessions.filter((s) => s.status !== 'cancelled').map((s) => {
+      const d = s.start.toDate();
+      return { start: { toDate: () => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12) }, hours: s.hours, status: 'scheduled' };
+    });
+    const a = academyPayPeriods(sessions as never, new Date(2026, 0, 20), new Date(2026, 0, 30), new Set(['mlk']), 8.5);
+    const b = academyPayPeriods(dateOnly, new Date(2026, 0, 20, 12), new Date(2026, 0, 30, 12), new Set(['mlk']), 8.5);
+    expect(b.map((p) => [p.key, p.totalHours, p.week1Hours, p.holidayHours])).toEqual(a.map((p) => [p.key, p.totalHours, p.week1Hours, p.holidayHours]));
   });
 });

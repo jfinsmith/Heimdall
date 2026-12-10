@@ -18,7 +18,10 @@ import { functions } from '../../lib/firebase';
 import { useAuth } from '../../auth/AuthContext';
 import { friendlyError } from '../../lib/callableError';
 import { Badge, Button, Field, Input, PageHeader, Select, Spinner } from '../../components/ui';
-import { QUALIFICATION_LABELS, SLOT_ROLE_LABELS, type QualificationKey, type SlotRole } from '../../types';
+import { QUALIFICATION_LABELS, SLOT_ROLE_LABELS, type QualificationKey, type SessionDoc, type SlotRole } from '../../types';
+import { academyPayPeriods } from '../../lib/payPeriods';
+import { PayPeriodPanel } from '../cadre/PayPeriodPanel';
+import { sessionFlag } from '../cadre/sessionEvents';
 
 interface ViewerSlot {
   role: string;
@@ -30,6 +33,7 @@ interface ViewerSlot {
 }
 interface ViewerSession {
   id: string;
+  kind: 'session' | 'lunch';
   academyId: string;
   academy: string;
   date: string;
@@ -42,7 +46,11 @@ interface ViewerSession {
   hours: number;
   status: string;
   test: boolean;
-  staffing: 'cancelled' | 'fully_staffed' | 'understaffed' | 'not_open';
+  notes: string;
+  highLiability: boolean;
+  countsTowardProgramHours: boolean;
+  lunch: { start: string; end: string; minutes: number; countsTowardHours: boolean } | null;
+  staffing: 'cancelled' | 'fully_staffed' | 'understaffed' | 'not_open' | 'break';
   openSeats: number;
   slots: ViewerSlot[];
   writeIns: { name: string; role: string }[];
@@ -58,6 +66,7 @@ interface ViewerAcademy {
   coordinators: string[];
   cadets: { enrolled: number; blockTakers: number; graduated: number; separated: number };
   sessionsInRange: number;
+  pay: { date: string; hours: number }[];
   openSeatsInRange: number;
 }
 interface ViewerStaffing {
@@ -67,6 +76,7 @@ interface ViewerStaffing {
   academies: ViewerAcademy[];
   sessions: ViewerSession[];
   totals: { sessions: number; understaffed: number; fullyStaffed: number; notOpen: number; cancelled: number; openSeats: number };
+  payRules: { target: number; holidayPayHours: number; observedHolidays: string[] };
 }
 
 const getViewerStaffing = httpsCallable<{ from?: string; to?: string; academyId?: string }, ViewerStaffing>(
@@ -87,7 +97,17 @@ const STAFFING: Record<ViewerSession['staffing'], { label: string; tone: 'red' |
   fully_staffed: { label: 'Fully staffed', tone: 'green' },
   not_open: { label: 'Not open for sign-up', tone: 'amber' },
   cancelled: { label: 'Cancelled', tone: 'slate' },
+  break: { label: 'Lunch / break', tone: 'slate' },
 };
+/** yyyy-mm-dd → local noon: the builder's pay-period math then lands on the
+ *  same calendar day whatever time zone this browser is in. */
+const dayOf = (d: string) => { const [y, m, day] = d.split('-').map(Number); return new Date(y, m - 1, day, 12); };
+/** Same highlight rule as the builder calendar: TEST red, SCENARIO green, PT yellow. */
+const FLAG = {
+  test: { border: 'border-l-red-600', label: 'Test' },
+  scenario: { border: 'border-l-green-600', label: 'Scenario' },
+  pt: { border: 'border-l-yellow-400', label: 'PT' },
+} as const;
 
 export function ViewerStaffingPage() {
   const { role } = useAuth();
@@ -234,6 +254,27 @@ export function ViewerStaffingPage() {
             </table>
           </section>
 
+          <section aria-labelledby="viewer-pay" className="space-y-3">
+            <h2 id="viewer-pay" className="text-sm font-semibold uppercase tracking-wider text-watch-600">Pay periods</h2>
+            <p className="text-xs text-slate-500">
+              The same totals the academy builder shows: every scheduled block&apos;s hours plus {data.payRules.holidayPayHours} hrs for each
+              observed holiday, against the {data.payRules.target}-hour target. Shown for classes with sessions in this range.
+            </p>
+            {data.academies.filter((a) => a.sessionsInRange > 0).map((a) => (
+              <PayPeriodPanel
+                key={a.id}
+                title={a.shortName || a.name}
+                defaultOpen
+                target={data.payRules.target}
+                holidayPayHours={data.payRules.holidayPayHours}
+                payPeriods={academyPayPeriods(
+                  a.pay.map((p) => ({ start: { toDate: () => dayOf(p.date) }, hours: p.hours, status: 'scheduled' })),
+                  dayOf(a.startDate), dayOf(a.endDate), new Set(data.payRules.observedHolidays), data.payRules.holidayPayHours
+                )}
+              />
+            ))}
+          </section>
+
           <section aria-labelledby="viewer-sessions" className="space-y-4">
             <h2 id="viewer-sessions" className="text-sm font-semibold uppercase tracking-wider text-watch-600">Sessions</h2>
             {byDate.length === 0 && (
@@ -265,13 +306,25 @@ function SummaryRow({ label, value }: { label: string; value: number }) {
 
 function SessionCard({ s }: { s: ViewerSession }) {
   const state = STAFFING[s.staffing];
+  if (s.kind === 'lunch') {
+    return (
+      <article className="rounded-lg border border-stone-300 border-l-4 border-l-stone-500 bg-stone-100 px-3 py-2 text-sm text-stone-800">
+        <span className="font-semibold">{s.start}–{s.end}</span> {s.course || 'Lunch'} <span className="text-stone-500">· {s.academy} · lunch / break block, not counted as hours</span>
+        {s.notes && <div className="mt-1 whitespace-pre-line text-xs">Notes: {s.notes}</div>}
+      </article>
+    );
+  }
+  const flagKey = sessionFlag({ courseName: s.course, notes: s.notes } as SessionDoc) ?? (s.test ? 'test' : null);
+  const flag = flagKey ? FLAG[flagKey] : null;
   return (
-    <article className="rounded-lg border border-watch-100 bg-white p-3 shadow-sm">
+    <article className={`rounded-lg border border-watch-100 bg-white p-3 shadow-sm ${flag ? `border-l-4 ${flag.border}` : ''}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="text-sm">
           <span className="font-semibold text-watch-900">{s.start}–{s.end}</span>{' '}
           <span className="text-watch-900">{s.course}</span>
-          {s.test && <span className="text-slate-500"> (test day)</span>}
+          {s.highLiability && <span className="text-slate-500"> ▲ high liability</span>}
+          {flag && <span className="font-semibold text-slate-700"> · {flag.label}</span>}
+          {s.test && <span className="text-slate-500"> (end-of-course test)</span>}
           <span className="text-slate-500"> · {s.academy}{s.room ? ` · ${s.room}` : ''}{s.location ? ` · ${s.location}` : ''}</span>
         </div>
         <div className="flex items-center gap-2 text-sm">
@@ -279,6 +332,19 @@ function SessionCard({ s }: { s: ViewerSession }) {
           {s.staffing !== 'cancelled' && <span className="text-slate-600">{s.openSeats} open seat{s.openSeats === 1 ? '' : 's'}</span>}
         </div>
       </div>
+      <dl className="mt-1 grid gap-x-6 gap-y-0.5 text-xs text-slate-600 sm:grid-cols-[auto_1fr]">
+        <dt className="font-semibold">Hours</dt>
+        <dd>{s.hours}{s.countsTowardProgramHours ? '' : ' · does NOT count toward program hours'}</dd>
+        <dt className="font-semibold">Lunch</dt>
+        <dd>
+          {s.lunch
+            ? <>{s.lunch.start}–{s.lunch.end} ({s.lunch.minutes} min) · {s.lunch.countsTowardHours
+                ? <span className="font-semibold text-amber-800">Working lunch: counts toward hours</span>
+                : 'not counted toward hours'}</>
+            : 'none in this block'}
+        </dd>
+        {s.notes && (<><dt className="font-semibold">Notes</dt><dd className="whitespace-pre-line text-slate-800">{s.notes}</dd></>)}
+      </dl>
       {s.slots.length > 0 && (
         <table className="mt-2 w-full text-left text-sm">
           <thead className="text-xs uppercase tracking-wider text-watch-600">
