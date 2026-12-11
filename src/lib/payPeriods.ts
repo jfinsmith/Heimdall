@@ -110,7 +110,7 @@ export function groupPayPeriods(
 /**
  * An academy's pay periods exactly as the builder shows them: every
  * non-cancelled session plus `holidayPayHours` for each observed holiday in the
- * WHOLE pay periods the academy touches (a class starting the day after a
+ * WHOLE pay periods the academy (or any of its sessions) touches (a class starting the day after a
  * Monday holiday still gets that Monday's credit). The single source for both
  * the academy builder and the read-only Viewer page.
  */
@@ -123,8 +123,20 @@ export function academyPayPeriods(
 ): PayPeriod[] {
   let holidays: { date: Date; hours: number }[] = [];
   if (observedHolidays.size > 0) {
-    const spanStart = payPeriodStart(academyStart);
-    const spanEnd = payPeriodStart(academyEnd);
+    // Span = the academy's dates OR any session outside them, whichever is
+    // wider: a block scheduled past a stale end date still gets a pay period,
+    // and that period must carry its holidays (LE 136 ran into Thanksgiving
+    // week with an end date of the Saturday before → 68 hrs, no holiday pay).
+    let first = academyStart;
+    let last = academyEnd;
+    for (const s of sessions) {
+      if (s.status === 'cancelled') continue;
+      const d = s.start.toDate();
+      if (d < first) first = d;
+      if (d > last) last = d;
+    }
+    const spanStart = payPeriodStart(first);
+    const spanEnd = payPeriodStart(last);
     spanEnd.setDate(spanEnd.getDate() + 14); // exclusive end of the last period
     holidays = observedHolidayDatesInRange(spanStart, spanEnd, observedHolidays).map((date) => ({ date, hours: holidayPayHours }));
   }

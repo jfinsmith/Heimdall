@@ -88,6 +88,12 @@ describe('academyPayPeriods — the builder total, shared with the Viewer page',
     const [pp] = academyPayPeriods(sessions as never, new Date(2026, 0, 20), new Date(2026, 0, 30), new Set(['mlk']), 8.5);
     expect(pp).toMatchObject({ key: '2026-01-19', holidayHours: 8.5, totalHours: 26 });
   });
+  it('credits holidays in a period that only exists because sessions run past the end date', () => {
+    // End date Sat Nov 20 2027, but blocks continue into Thanksgiving week.
+    const late = [session('t', new Date(2027, 10, 22, 7), 8), session('u', new Date(2027, 10, 30, 7), 8)];
+    const pps = academyPayPeriods(late as never, new Date(2027, 6, 6), new Date(2027, 10, 20), new Set(['thanksgiving', 'day_after_thanksgiving']), 8.5);
+    expect(pps.find((p) => p.key === '2027-11-22')).toMatchObject({ holidayHours: 17, totalHours: 33 });
+  });
   it('date-only inputs (what the Viewer gets) give the same totals as session timestamps', () => {
     const dateOnly = sessions.filter((s) => s.status !== 'cancelled').map((s) => {
       const d = s.start.toDate();
