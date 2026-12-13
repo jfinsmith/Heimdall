@@ -49,7 +49,10 @@ export function OverviewPage() {
   // Classes awaiting THIS user's sign-off in the approval chain.
   const { data: academies } = useCollection<AcademyDoc>(staff ? 'academies' : null, [], [staff]);
   const pendingMyApproval = academies.filter((a) => {
-    if (a.isTemplate) return false;
+    // An archived class is shelved — it leaves the queue even if it was
+    // mid-approval when archived (its approval record is kept, so it returns
+    // if the class is ever restored).
+    if (a.isTemplate || a.status === 'archived') return false;
     const st = a.approval?.state;
     // MUST mirror the academyApproval callable: one role per stage — the
     // lieutenant clears the lieutenant step, final approval is CAPTAIN-ONLY.
