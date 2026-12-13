@@ -16,7 +16,7 @@ import listPlugin from '@fullcalendar/list';
 import interactionPlugin from '@fullcalendar/interaction';
 import type { EventDropArg } from '@fullcalendar/core';
 import type { EventResizeDoneArg } from '@fullcalendar/interaction';
-import { addDoc, collection, deleteField, doc, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, deleteField, doc, serverTimestamp, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../../lib/firebase';
 import { useCollection, useDoc, type WithId } from '../../lib/firestore';
@@ -25,7 +25,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { can } from '../../lib/rbac';
 import { hoursBetween, tsFromDate, toTimeInputValue, toDateInputValue, fmtDate, isValidDuration, isSameLocalDay } from '../../lib/time';
 import { holidaysForYear, holidayBackgroundEvents, observedHolidayDatesInRange, HOLIDAY_PAY_HOURS } from '../../lib/holidays';
-import type { AcademyDoc, CoursePublishTarget, QualificationKey, RosterMemberDoc, SessionDoc, UserDoc, ScheduleChangeQueueDoc } from '../../types';
+import type { AcademyDoc, CoursePublishTarget, QualificationKey, RoomCategoryDoc, RoomDoc, RosterMemberDoc, SessionDoc, UserDoc, ScheduleChangeQueueDoc } from '../../types';
 import { QUALIFICATION_LABELS, ADMIN_ROLES } from '../../types';
 import { Badge, Button, Field, Input, PageHeader, Select } from '../../components/ui';
 import { Modal } from '../../components/Modal';
@@ -44,6 +44,7 @@ import { sessionToEvent, renderEventContent } from './sessionEvents';
 import { ACADEMY_COLORS } from '../../lib/academyColors';
 import { academyPayPeriods, payPeriodStart, DEFAULT_PAY_PERIOD_TARGET, q } from '../../lib/payPeriods';
 import { PayPeriodPanel } from './PayPeriodPanel';
+import { planDefaultsPush } from './pushDefaults';
 import { useGlobalSettings } from '../../app/providers';
 import { logAudit } from '../sessions/audit';
 import { friendlyError } from '../../lib/callableError';
@@ -1314,7 +1315,7 @@ function AcademyBuilder({ academyId }: { academyId: string | undefined }) {
           }}
         />
       )}
-      {editOpen && <EditAcademyModal academy={academy} onClose={() => setEditOpen(false)} />}
+      {editOpen && <EditAcademyModal academy={academy} sessions={sessions} allAcademies={allAcademies} onClose={() => setEditOpen(false)} />}
       {detailSession && (
         <SessionDetailModal
           sessionId={detailSession.id}
@@ -1593,8 +1594,22 @@ function CourseCoverageRow({
  */
 
 /** Edit the academy itself (designation, name, discipline, color, room, hours, coordinators). */
-function EditAcademyModal({ academy, onClose }: { academy: WithId<AcademyDoc>; onClose: () => void }) {
-  const { firebaseUser } = useAuth();
+function EditAcademyModal({
+  academy,
+  sessions,
+  allAcademies,
+  onClose,
+}: {
+  academy: WithId<AcademyDoc>;
+  /** The academy's sessions (live) — what "Save changes and push" updates. */
+  sessions: WithId<SessionDoc>[];
+  allAcademies: WithId<AcademyDoc>[];
+  onClose: () => void;
+}) {
+  const { firebaseUser, orgId } = useAuth();
+  const formRef = useRef<HTMLFormElement>(null);
+  const { data: allRooms } = useCollection<RoomDoc>('rooms');
+  const { data: roomCats } = useCollection<RoomCategoryDoc>('roomCategories');
   const { data: coordinators } = useCollection<UserDoc>('users', [where('role', '==', 'coordinator')]);
   const { all: allCurr } = useAllCurricula();
   const curricula = allCurr.filter((c) => c.active !== false);
@@ -1623,8 +1638,130 @@ function EditAcademyModal({ academy, onClose }: { academy: WithId<AcademyDoc>; o
     return opts;
   }, [curricula, discipline]);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  /**
+   * "Save changes and push": what applying these defaults to the existing
+   * sessions would change. A managed room that a PUBLISHED class or a
+   * reservation already holds is not taken (first-publish-wins — the same hard
+   * block the session editor applies); those sessions keep their room and are
+   * listed. Draft-vs-draft overlaps go through and stay flagged in the builder's
+   * room-conflict banner, exactly like "schedule anyway".
+   */
+  async function buildPush() {
+    const plan = planDefaultsPush({
+      sessions,
+      defaultRoom: defaultRoom ? { room: defaultRoom, ...(defaultRoomId ? { roomId: defaultRoomId } : {}) } : null,
+      courseRooms,
+      primary,
+      now: new Date(),
+      locationOf: (rid) => {
+        const r = allRooms.find((x) => x.id === rid);
+        return r ? roomCats.find((k) => k.id === r.categoryId)?.name : undefined;
+      },
+    });
+    const kept: string[] = [];
+    if (academy.orgId && !roomExemptAcademy(academy)) {
+      const savingDraft = academy.status === 'draft';
+      const acadById = new Map(allAcademies.map((a) => [a.id, a]));
+      const roomIds = [...new Set(plan.flatMap((p) => (p.room?.roomId ? [p.room.roomId] : [])))];
+      for (const rid of roomIds) {
+        const [bookings, holds] = await Promise.all([loadRoomBookings(academy.orgId, rid), loadRoomReservations(academy.orgId, rid)]);
+        const hard = bookings.filter(
+          (b) =>
+            b.academyId !== academy.id && b.status !== 'cancelled' && !!b.start && !!b.end &&
+            !roomExemptAcademy(acadById.get(b.academyId)) && !savingDraft && !draftHolderAcademy(acadById.get(b.academyId))
+        );
+        for (const p of plan) {
+          if (p.room?.roomId !== rid) continue;
+          const st = p.session.start.toDate();
+          const en = p.session.end.toDate();
+          const hit = hard.find((b) => overlaps(st, en, b.start.toDate(), b.end.toDate()));
+          const resHit = hit || savingDraft ? null : holds.find((r) => overlaps(st, en, r.start.toDate(), r.end.toDate()));
+          if (!hit && !resHit) continue;
+          kept.push(
+            `${st.toLocaleDateString()} ${p.session.title || p.session.courseName} — ${p.room.room} is booked by ${
+              hit ? `${academyHolderLabel(acadById.get(hit.academyId))} (${hit.title || hit.courseName})` : `reservation “${resHit!.title || 'Reservation'}”`
+            }`
+          );
+          delete p.room;
+        }
+      }
+    }
+    return { plan: plan.filter((p) => p.room || p.staffing), kept };
+  }
+
+  async function applyPush(plan: Awaited<ReturnType<typeof buildPush>>['plan']) {
+    const uid = firebaseUser!.uid;
+    const tenant = academy.orgId ?? orgId;
+    const nameOfUser = (u: string) => coordinators.find((c) => c.id === u)?.displayName ?? u;
+    const now = Timestamp.now();
+    // ≤ 5 writes per session → 80 sessions stays under the 500-write batch cap.
+    for (let i = 0; i < plan.length; i += 80) {
+      const batch = writeBatch(db);
+      for (const p of plan.slice(i, i + 80)) {
+        const s = p.session;
+        const room = p.room?.room ?? s.room;
+        const location = p.room?.location ?? s.location;
+        batch.update(doc(db, 'sessions', s.id), {
+          ...(p.room
+            ? {
+                room: p.room.room,
+                location: p.room.location,
+                roomId: p.room.roomId ?? deleteField(),
+                roomIds: p.room.roomId ? [p.room.roomId] : deleteField(),
+              }
+            : {}),
+          ...(p.staffing ? { roleSlots: p.staffing.roleSlots, ...(p.staffing.status ? { status: p.staffing.status } : {}) } : {}),
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+        });
+        // Mirror the new coordinator into sign-ups + My Schedule — quiet, like
+        // every coordinator-slot placement. Never for a template (phantom
+        // schedule entries); the room change reaches existing mirrors through
+        // onSessionUpdated.
+        if (!p.staffing || academy.isTemplate) continue;
+        for (const add of p.staffing.add) {
+          const slot = p.staffing.roleSlots.find((sl) => sl.filledBy.includes(add))!;
+          batch.set(doc(db, 'sessions', s.id, 'signups', add), {
+            uid: add,
+            ...(tenant ? { orgId: tenant } : {}),
+            displayName: nameOfUser(add),
+            role: slot.role,
+            slotId: slot.slotId,
+            status: 'confirmed',
+            signedUpAt: now,
+            quiet: true,
+          });
+          batch.set(doc(db, 'assignments', `${s.id}_${add}`), {
+            uid: add,
+            ...(tenant ? { orgId: tenant } : {}),
+            sessionId: s.id,
+            academyId: academy.id,
+            role: slot.role,
+            courseName: s.courseName,
+            location,
+            room,
+            start: s.start,
+            end: s.end,
+            status: 'confirmed',
+            reminderSent: false,
+            createdAt: now,
+            quiet: true,
+          });
+        }
+      }
+      await batch.commit();
+      // Outside the batch: a mirror that never existed must not fail the lot.
+      for (const p of plan.slice(i, i + 80)) {
+        if (!p.staffing || academy.isTemplate) continue;
+        for (const gone of p.staffing.remove) {
+          await deleteDoc(doc(db, 'assignments', `${p.session.id}_${gone}`)).catch(() => {});
+          await deleteDoc(doc(db, 'sessions', p.session.id, 'signups', gone)).catch(() => {});
+        }
+      }
+    }
+  }
+
+  async function save(push: boolean) {
     // Same guard as creation: an inverted window breaks every span-based view.
     if (new Date(`${endDate}T00:00:00`) < new Date(`${startDate}T00:00:00`)) {
       window.alert('The end date is before the start date — fix the dates before saving.');
@@ -1632,7 +1769,37 @@ function EditAcademyModal({ academy, onClose }: { academy: WithId<AcademyDoc>; o
     }
     setBusy(true);
     const curriculum = curricula.find((c) => c.id === discipline);
+    let pushed: Awaited<ReturnType<typeof buildPush>> | null = null;
     try {
+      if (push) {
+        try {
+          pushed = await buildPush();
+        } catch {
+          window.alert('Couldn’t check room availability right now — nothing was saved. Please try again in a moment.');
+          return;
+        }
+        const rooms = pushed.plan.filter((p) => p.room).length;
+        const staff = pushed.plan.filter((p) => p.staffing).length;
+        const primaryName = coordinators.find((c) => c.id === primary)?.displayName ?? 'the primary coordinator';
+        const lines = [
+          rooms ? `• Set the room on ${rooms} upcoming session${rooms === 1 ? '' : 's'} (per-course room, else the default room)` : '',
+          staff ? `• Assign ${primaryName} to the coordinator slot on ${staff} upcoming session${staff === 1 ? '' : 's'}` : '',
+        ].filter(Boolean);
+        const keptNote = pushed.kept.length
+          ? `\n\n${pushed.kept.length} session${pushed.kept.length === 1 ? ' keeps its' : 's keep their'} current room — the default room is already booked then:\n${pushed.kept.slice(0, 8).join('\n')}${pushed.kept.length > 8 ? `\n…and ${pushed.kept.length - 8} more` : ''}`
+          : '';
+        if (!lines.length) {
+          window.alert(`Your changes will be saved. Nothing to push — every upcoming session already matches these defaults.${keptNote}`);
+        } else if (
+          !window.confirm(
+            `Save and push to the calendar?\n\n${lines.join('\n')}\n\nThis OVERWRITES rooms and coordinator picks set by hand on those sessions (extra rooms on a multi-room day are removed). Past, cancelled and lunch blocks are not touched.${
+              academy.status !== 'draft' && !academy.isTemplate && rooms ? ' Signed-up instructors get one schedule-change email for a room change.' : ''
+            }${keptNote}`
+          )
+        ) {
+          return;
+        }
+      }
       await updateDoc(doc(db, 'academies', academy.id), {
         name,
         shortName,
@@ -1655,6 +1822,20 @@ function EditAcademyModal({ academy, onClose }: { academy: WithId<AcademyDoc>; o
         updatedAt: serverTimestamp(),
       });
       await logAudit(firebaseUser!.uid, 'academy.update', 'academy', academy.id, `Edited ${name}`);
+      if (pushed?.plan.length) {
+        try {
+          await applyPush(pushed.plan);
+          await logAudit(
+            firebaseUser!.uid, 'academy.push_defaults', 'academy', academy.id,
+            `Pushed defaults to ${pushed.plan.length} sessions (${pushed.plan.filter((p) => p.room).length} rooms, ${pushed.plan.filter((p) => p.staffing).length} coordinator slots)`
+          );
+        } catch (err) {
+          window.alert(
+            `The academy was saved, but the push stopped part-way: ${friendlyError(err, 'unknown error')}\n\nSome sessions were updated. Click “Save changes and push” again to finish the rest.`
+          );
+          return;
+        }
+      }
       onClose();
     } catch (err) {
       window.alert(`Could not save the academy: ${friendlyError(err, 'unknown error')}`);
@@ -1665,7 +1846,7 @@ function EditAcademyModal({ academy, onClose }: { academy: WithId<AcademyDoc>; o
 
   return (
     <Modal open onClose={onClose} title="Edit academy">
-      <form onSubmit={submit} className="space-y-4">
+      <form ref={formRef} onSubmit={(e) => { e.preventDefault(); void save(false); }} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_2fr]">
           <Field label="Class designation">
             <Input value={shortName} onChange={(e) => setShortName(e.target.value)} required />
@@ -1710,7 +1891,7 @@ function EditAcademyModal({ academy, onClose }: { academy: WithId<AcademyDoc>; o
           </Field>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Default room" hint="Prefilled on new sessions">
+          <Field label="Default room" hint="Prefilled on new sessions — “Save changes and push” applies it to existing ones">
             <RoomSelect value={defaultRoom} roomId={defaultRoomId} onChange={(name, id) => { setDefaultRoom(name); setDefaultRoomId(id); }} />
           </Field>
           <Field label="Target total hours">
@@ -1776,10 +1957,27 @@ function EditAcademyModal({ academy, onClose }: { academy: WithId<AcademyDoc>; o
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={busy}>
+          <Button type="submit" variant={sessions.length ? 'secondary' : 'primary'} disabled={busy}>
             Save changes
           </Button>
+          {sessions.length > 0 && (
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              title="Save, then apply the default room, per-course rooms and primary coordinator to every upcoming session"
+              onClick={() => { if (formRef.current?.reportValidity()) void save(true); }}
+            >
+              Save changes and push
+            </Button>
+          )}
         </div>
+        {sessions.length > 0 && (
+          <p className="text-right text-xs text-slate-500">
+            <strong>Save changes</strong> affects new sessions only. <strong>Save changes and push</strong> also applies the
+            rooms and primary coordinator to every upcoming session already on the calendar.
+          </p>
+        )}
       </form>
     </Modal>
   );
