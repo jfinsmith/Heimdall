@@ -64,7 +64,7 @@ export function Modal({
         if (e.target === ref.current && pressedBackdrop.current) onClose();
         pressedBackdrop.current = false;
       }}
-      className={`w-[calc(100%-2rem)] rounded-lg p-0 shadow-xl backdrop:bg-watch-950/60 ${wide ? 'max-w-4xl' : 'max-w-xl'}`}
+      className={`w-[calc(100%-2rem)] rounded-lg p-0 shadow-xl backdrop:bg-watch-950/60 ${wide ? 'max-w-6xl' : 'max-w-3xl'}`}
     >
       <div className="flex items-center justify-between border-b border-watch-100 px-5 py-3">
         <h2 className="text-base font-semibold text-watch-900">{title}</h2>

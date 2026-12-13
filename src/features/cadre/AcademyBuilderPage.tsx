@@ -1608,6 +1608,9 @@ function EditAcademyModal({
 }) {
   const { firebaseUser, orgId } = useAuth();
   const formRef = useRef<HTMLFormElement>(null);
+  // What "Save changes and push" applies — untick Rooms to push only the coordinator.
+  const [pushRooms, setPushRooms] = useState(true);
+  const [pushCoordinator, setPushCoordinator] = useState(true);
   const { data: allRooms } = useCollection<RoomDoc>('rooms');
   const { data: roomCats } = useCollection<RoomCategoryDoc>('roomCategories');
   const { data: coordinators } = useCollection<UserDoc>('users', [where('role', '==', 'coordinator')]);
@@ -1652,6 +1655,7 @@ function EditAcademyModal({
       defaultRoom: defaultRoom ? { room: defaultRoom, ...(defaultRoomId ? { roomId: defaultRoomId } : {}) } : null,
       courseRooms,
       primary,
+      what: { rooms: pushRooms, coordinator: pushCoordinator },
       now: new Date(),
       locationOf: (rid) => {
         const r = allRooms.find((x) => x.id === rid);
@@ -1792,7 +1796,7 @@ function EditAcademyModal({
           window.alert(`Your changes will be saved. Nothing to push — every upcoming session already matches these defaults.${keptNote}`);
         } else if (
           !window.confirm(
-            `Save and push to the calendar?\n\n${lines.join('\n')}\n\nThis OVERWRITES rooms and coordinator picks set by hand on those sessions (extra rooms on a multi-room day are removed). Past, cancelled and lunch blocks are not touched.${
+            `Save and push to the calendar?\n\n${lines.join('\n')}\n\nThis OVERWRITES rooms and coordinator picks set by hand on those sessions (extra rooms on a multi-room day are removed). Past, cancelled and lunch blocks are not touched${pushRooms ? ', and TEST blocks keep their room' : ''}.${
               academy.status !== 'draft' && !academy.isTemplate && rooms ? ' Signed-up instructors get one schedule-change email for a room change.' : ''
             }${keptNote}`
           )
@@ -1845,7 +1849,7 @@ function EditAcademyModal({
   }
 
   return (
-    <Modal open onClose={onClose} title="Edit academy">
+    <Modal open onClose={onClose} title="Edit academy" wide>
       <form ref={formRef} onSubmit={(e) => { e.preventDefault(); void save(false); }} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_2fr]">
           <Field label="Class designation">
@@ -1912,7 +1916,7 @@ function EditAcademyModal({
           </p>
           <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
             {(curricula.find((c) => c.id === discipline)?.courses ?? []).map((course) => (
-              <div key={course.name} className="grid grid-cols-[1fr_minmax(12rem,14rem)] items-center gap-2 text-sm">
+              <div key={course.name} className="grid grid-cols-[1fr_minmax(12rem,20rem)] items-center gap-2 text-sm">
                 <span className="truncate text-watch-800" title={course.name}>{course.name}</span>
                 <RoomSelect
                   value={courseRooms[course.name]?.room ?? ''}
@@ -1964,7 +1968,7 @@ function EditAcademyModal({
             <Button
               type="button"
               variant="primary"
-              disabled={busy}
+              disabled={busy || (!pushRooms && !pushCoordinator)}
               title="Save, then apply the default room, per-course rooms and primary coordinator to every upcoming session"
               onClick={() => { if (formRef.current?.reportValidity()) void save(true); }}
             >
@@ -1973,10 +1977,23 @@ function EditAcademyModal({
           )}
         </div>
         {sessions.length > 0 && (
-          <p className="text-right text-xs text-slate-500">
-            <strong>Save changes</strong> affects new sessions only. <strong>Save changes and push</strong> also applies the
-            rooms and primary coordinator to every upcoming session already on the calendar.
-          </p>
+          <div className="space-y-1 text-right text-xs text-slate-500">
+            <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
+              <span className="font-medium text-watch-700">Push:</span>
+              <label className="inline-flex items-center gap-1.5">
+                <input type="checkbox" checked={pushRooms} onChange={(e) => setPushRooms(e.target.checked)} />
+                Rooms
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <input type="checkbox" checked={pushCoordinator} onChange={(e) => setPushCoordinator(e.target.checked)} />
+                Primary coordinator
+              </label>
+            </div>
+            <p>
+              <strong>Save changes</strong> affects new sessions only. <strong>Save changes and push</strong> also applies the
+              ticked items to every upcoming session already on the calendar. Test blocks always keep their room.
+            </p>
+          </div>
         )}
       </form>
     </Modal>

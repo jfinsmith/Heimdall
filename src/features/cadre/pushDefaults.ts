@@ -6,10 +6,13 @@
  *
  * Overwrites hand-set rooms and coordinator picks by design (owner decision).
  * Left alone: cancelled sessions, lunch/break blocks, and anything that has
- * already ended — a past day is a finalized record of what happened.
+ * already ended — a past day is a finalized record of what happened. TEST
+ * blocks (the "includes test" box, or the word in the name/notes — the red
+ * border) keep their room: tests sit in a computer lab, never the course room.
  */
 import type { RoleSlot, SessionDoc } from '../../types';
 import type { WithId } from '../../lib/firestore';
+import { sessionFlag } from './sessionEvents';
 
 export interface RoomDefault {
   room: string;
@@ -22,6 +25,8 @@ export interface PushDefaultsInput {
   courseRooms: Record<string, RoomDefault>;
   /** Primary coordinator uid ('' = leave coordinator slots alone). */
   primary: string;
+  /** What to push (both when omitted). */
+  what?: { rooms: boolean; coordinator: boolean };
   now: Date;
   /** Location a managed room implies (its category name), if any. */
   locationOf: (roomId: string) => string | undefined;
@@ -37,6 +42,7 @@ export interface SessionPush {
 
 export function planDefaultsPush(input: PushDefaultsInput): SessionPush[] {
   const { sessions, defaultRoom, courseRooms, primary, now, locationOf } = input;
+  const what = input.what ?? { rooms: true, coordinator: true };
   const out: SessionPush[] = [];
   for (const s of sessions) {
     if (s.status === 'cancelled' || s.kind === 'lunch' || !s.start || !s.end) continue;
@@ -45,7 +51,8 @@ export function planDefaultsPush(input: PushDefaultsInput): SessionPush[] {
 
     // ── Room ────────────────────────────────────────────────────────────────
     const target = courseRooms[s.courseName] ?? (defaultRoom?.room ? defaultRoom : null);
-    if (target?.room) {
+    const isTest = !!s.includesTest || sessionFlag(s) === 'test';
+    if (what.rooms && !isTest && target?.room) {
       const curIds = s.roomIds?.length ? s.roomIds : s.roomId ? [s.roomId] : [];
       const wantIds = target.roomId ? [target.roomId] : [];
       const same =
@@ -64,7 +71,7 @@ export function planDefaultsPush(input: PushDefaultsInput): SessionPush[] {
     // Already on this session in another role (e.g. as lead): one sign-up per
     // person per session, so leave this block's staffing as it is.
     const elsewhere = slots.some((sl) => sl.role !== 'coordinator' && sl.filledBy.includes(primary));
-    if (primary && !elsewhere && slots.some((sl) => sl.role === 'coordinator')) {
+    if (what.coordinator && primary && !elsewhere && slots.some((sl) => sl.role === 'coordinator')) {
       let changed = false;
       const next = slots.map((sl) => {
         if (sl.role !== 'coordinator') return sl;

@@ -30,6 +30,21 @@ describe('planDefaultsPush', () => {
     });
     expect(out).toEqual([]);
   });
+  it('leaves TEST blocks in their room (box ticked, or the word in the name/notes) but still sets their coordinator', () => {
+    const slots = [{ slotId: 'c', role: 'coordinator', count: 1, filledBy: [] }];
+    const out = planDefaultsPush({
+      ...base,
+      sessions: [s('box', { includesTest: true, roleSlots: slots }), s('note', { notes: 'End of course TEST' }), s('name', { title: 'Legal Test' }), s('no', { courseName: 'Courtroom Testimony' })],
+    });
+    expect(out.map((p) => [p.session.id, !!p.room, !!p.staffing])).toEqual([['box', false, true], ['no', true, false]]);
+  });
+  it('pushes only what is asked for', () => {
+    const slots = [{ slotId: 'c', role: 'coordinator', count: 1, filledBy: [] }];
+    const [c] = planDefaultsPush({ ...base, what: { rooms: false, coordinator: true }, sessions: [s('a', { roleSlots: slots })] });
+    expect([!!c.room, !!c.staffing]).toEqual([false, true]);
+    const [r] = planDefaultsPush({ ...base, what: { rooms: true, coordinator: false }, sessions: [s('a', { roleSlots: slots })] });
+    expect([!!r.room, !!r.staffing]).toEqual([true, false]);
+  });
   it('makes no room change when there is no default for the course', () => {
     expect(planDefaultsPush({ ...base, defaultRoom: null, sessions: [s('a')] })).toEqual([]);
   });
