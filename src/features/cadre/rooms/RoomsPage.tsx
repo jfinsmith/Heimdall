@@ -276,7 +276,7 @@ export function RoomsPage() {
                   <li key={r.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className={r.active === false ? 'text-slate-400 line-through' : 'text-slate-700'}>
                       {isHttpUrl(r.diagramUrl) && <a href={r.diagramUrl} target="_blank" rel="noopener noreferrer" title="View diagram" aria-label={`View diagram of ${r.name}`} className="mr-1">📐</a>}
-                      {r.name}{r.capacity ? <span className="text-xs text-slate-400"> · {r.capacity} seats</span> : null}
+                      {r.name}{r.allowDoubleBooking ? <span className="text-xs text-slate-400"> · shared</span> : null}
                     </span>
                     <span className="flex items-center gap-2 text-xs">
                       <button className="text-bifrost-700 hover:underline" onClick={() => setRoomModal({ categoryId: c.id, room: r })}>Edit</button>
@@ -420,7 +420,7 @@ export function RoomsPage() {
                           <td className="sticky left-0 z-10 border-b border-watch-200 bg-white px-2.5 py-2 align-top group-hover/row:bg-watch-50/50">
                             <span className="flex items-center gap-1.5 font-semibold text-watch-900">
                               <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: r.color || catColor.get(c.id) }} />
-                              <span className="truncate" title={r.capacity ? `${r.name} — ${r.capacity} seats` : r.name}>{r.name}</span>
+                              <span className="truncate" title={r.allowDoubleBooking ? `${r.name} — shared space, can be double-booked` : r.name}>{r.name}</span>
                             </span>
                           </td>
                           {weekDays.map((d) => {
@@ -613,7 +613,7 @@ function RoomModal({
   onClose: () => void;
 }) {
   const [name, setName] = useState(room?.name ?? '');
-  const [capacity, setCapacity] = useState(room?.capacity ? String(room.capacity) : '');
+  const [shared, setShared] = useState(room?.allowDoubleBooking === true);
   const [notes, setNotes] = useState(room?.notes ?? '');
   const [diagramUrl, setDiagramUrl] = useState(room?.diagramUrl ?? '');
   const [uploading, setUploading] = useState(false);
@@ -648,8 +648,6 @@ function RoomModal({
     if (!orgId) { setError('Your account is still loading its organization — please reload and try again.'); return; }
     setBusy(true);
     setError(null);
-    const cap = parseInt(capacity, 10);
-    const hasCap = Number.isFinite(cap) && cap > 0;
     const base = { orgId, categoryId, name: name.trim(), active: room?.active ?? true };
     try {
       if (room) {
@@ -657,14 +655,14 @@ function RoomModal({
         // value (omitting it from updateDoc kept the stale capacity/notes).
         await updateDoc(doc(db, 'rooms', room.id), {
           ...base,
-          capacity: hasCap ? cap : deleteField(),
+          allowDoubleBooking: shared ? true : deleteField(),
           notes: notes.trim() || deleteField(),
           diagramUrl: diagramUrl.trim() || deleteField(),
         });
       } else {
         await addDoc(collection(db, 'rooms'), {
           ...base,
-          ...(hasCap ? { capacity: cap } : {}),
+          ...(shared ? { allowDoubleBooking: true } : {}),
           ...(notes.trim() ? { notes: notes.trim() } : {}),
           ...(diagramUrl.trim() ? { diagramUrl: diagramUrl.trim() } : {}),
           createdAt: serverTimestamp(),
@@ -684,9 +682,16 @@ function RoomModal({
         <Field label="Room name">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="E-120 / Range A" autoFocus required />
         </Field>
-        <Field label="Capacity (optional)" hint="Seats — used to warn when a class exceeds the room">
-          <Input type="number" min={0} value={capacity} onChange={(e) => setCapacity(e.target.value)} />
-        </Field>
+        <label className="flex items-start gap-2 text-sm text-watch-800">
+          <input type="checkbox" className="mt-0.5" checked={shared} onChange={(e) => setShared(e.target.checked)} />
+          <span>
+            Allow double booking
+            <span className="block text-xs text-slate-500">
+              A shared space several classes can use at once (e.g. the driving pad for PT). It is never flagged or
+              blocked as a room conflict.
+            </span>
+          </span>
+        </label>
         <Field label="Notes (optional)">
           <TextArea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>

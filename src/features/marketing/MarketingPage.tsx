@@ -128,7 +128,7 @@ const PILLARS: { title: string; items: string[] }[] = [
   {
     title: 'Facilities',
     items: [
-      'Locations and rooms with capacity, colors, and floor-plan images',
+      'Locations and rooms with colors, floor-plan images, and shared spaces',
       'Hard conflict blocking — sessions, drags, clones, and multi-room scenario days',
       'Ad-hoc holds for maintenance and outside groups',
       'A booking calendar filterable by location or room',

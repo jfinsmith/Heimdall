@@ -1008,8 +1008,12 @@ export interface RoomDoc {
   /** Parent category (roomCategories/{id}). */
   categoryId: string;
   name: string;
-  /** Optional seat count — used to warn when a class exceeds capacity. */
-  capacity?: number;
+  /**
+   * Shared space — may be booked by several classes / reservations at once
+   * (a driving pad used for PT). Every conflict check skips it; it never
+   * blocks a save and never raises a room-conflict flag.
+   */
+  allowDoubleBooking?: boolean;
   notes?: string;
   /** Calendar color (hex); falls back to a category/default color. */
   color?: string;

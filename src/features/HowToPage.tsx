@@ -333,7 +333,7 @@ export function HowToPage() {
             <>Click any <B>empty cell</B> to hold that room on that day (renovations, outside groups, an event…) — or use <B>+ Reservation</B>. Click a class block to open its academy, a 🔒 to edit or delete the hold.</>,
             <>Navigate with ← Today → or the date picker; filter by location. The legend below shows this week&apos;s classes in their colors. Today&apos;s column is highlighted.</>,
             <>Rooms follow <B>first-publish-wins</B>. A <B>published</B> class&apos;s rooms and ad-hoc holds are hard-blocked everywhere (create/edit/drag/duplicate/recurring, multi-room) — they physically can&apos;t be double-booked. A <B>draft</B> class holds its rooms only <B>softly</B>: booking over a draft (or booking anything while your own class is a draft) warns and offers <B>schedule anyway</B>, and every unresolved overlap is listed in a red alert at the top of BOTH builders — with the date, time, topic, and the other academy — until one of you moves or publishes first to claim the room. <B>Archived</B> classes release their rooms.</>,
-            <>Manage locations (College, Range…) and rooms (capacity, notes, floor-plan image) under <B>Locations &amp; rooms</B> at the top. Capacity warnings appear when a class exceeds a room&apos;s seats.</>,
+            <>Manage locations (College, Range…) and rooms (notes, floor-plan image) under <B>Locations &amp; rooms</B> at the top. Tick <B>Allow double booking</B> on a shared space several classes use at once (e.g. the driving pad for PT) — it is never blocked or flagged as a room conflict, and the list marks it “shared”.</>,
           ]} />
         </Section>
 

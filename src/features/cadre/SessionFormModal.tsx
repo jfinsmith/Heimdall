@@ -836,7 +836,7 @@ export function SessionFormModal({ academy, session, defaultDate, defaultTime, o
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Room (optional)" hint="Pick a managed room or Custom — booked rooms are blocked. Add more for scenario days.">
             <div className="space-y-2">
-              <RoomSelect value={room} roomId={roomId} headcount={classSize} onChange={(name, id) => { roomTouched.current = true; setRoom(name); setRoomId(id); }} />
+              <RoomSelect value={room} roomId={roomId} onChange={(name, id) => { roomTouched.current = true; setRoom(name); setRoomId(id); }} />
               {extraRoomIds.map((id, i) => (
                 <div key={i} className="flex items-start gap-2">
                   <div className="flex-1">
@@ -845,7 +845,7 @@ export function SessionFormModal({ academy, session, defaultDate, defaultTime, o
                         go — the old Custom option here silently dropped
                         whatever was typed. Custom rooms go in the main Room
                         box above. */}
-                    <RoomSelect value={nameOf(id)} roomId={id || undefined} headcount={classSize} allowCustom={false} onChange={(_, nid) => updateExtraRoom(i, nid)} />
+                    <RoomSelect value={nameOf(id)} roomId={id || undefined} allowCustom={false} onChange={(_, nid) => updateExtraRoom(i, nid)} />
                   </div>
                   <button type="button" className="mt-2 text-slate-400 hover:text-red-600" onClick={() => removeExtraRoom(i)} aria-label="Remove room">✕</button>
                 </div>

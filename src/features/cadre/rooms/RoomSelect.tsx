@@ -18,7 +18,6 @@ export function RoomSelect({
   placeholder = 'E-120 / Range A',
   includeNone = true,
   allowCustom = true,
-  headcount,
 }: {
   value: string;
   roomId?: string;
@@ -29,8 +28,6 @@ export function RoomSelect({
    *  reservations — the things conflict-checking operates on). The main Room
    *  field keeps free-text custom entries. */
   allowCustom?: boolean;
-  /** Class headcount — when set and the picked room has a smaller capacity, warns. */
-  headcount?: number;
 }) {
   const { data: rooms, loading: roomsLoading } = useCollection<RoomDoc>('rooms');
   const { data: cats } = useCollection<RoomCategoryDoc>('roomCategories');
@@ -97,8 +94,8 @@ export function RoomSelect({
       {allowCustom && showCustomInput && (
         <Input value={value} onChange={(e) => onChange(e.target.value, undefined)} placeholder={placeholder} autoFocus />
       )}
-      {matched?.capacity != null && headcount != null && headcount > matched.capacity && (
-        <p className="text-xs text-amber-700">⚠ {headcount} cadets exceed {matched.name}’s capacity of {matched.capacity}.</p>
+      {matched?.allowDoubleBooking && (
+        <p className="text-xs text-slate-500">Shared space — more than one class can book it at the same time.</p>
       )}
     </div>
   );

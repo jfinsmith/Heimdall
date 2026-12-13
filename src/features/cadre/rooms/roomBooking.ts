@@ -6,7 +6,7 @@
  *
  * Custom (free-text) rooms have no roomId and are never conflict-checked.
  */
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../../lib/firebase';
 import type { RoomReservationDoc, SessionDoc } from '../../../types';
 
@@ -48,6 +48,25 @@ export function academyHolderLabel(a?: { shortName?: string; name?: string; stat
 }
 
 /**
+ * True for a room marked "can be double-booked" (RoomDoc.allowDoubleBooking —
+ * a shared space like the driving pad at PT). Such a room holds nothing: both
+ * loaders below return no holds for it, which switches off every conflict
+ * check and sweep in one place (they all read through these loaders). Briefly
+ * memoised — a sweep asks about the same room twice per pass.
+ */
+const sharedRoomMemo = new Map<string, { at: number; shared: Promise<boolean> }>();
+export function isSharedRoom(roomId: string): Promise<boolean> {
+  const hit = sharedRoomMemo.get(roomId);
+  if (hit && Date.now() - hit.at < 15_000) return hit.shared;
+  const shared = getDoc(doc(db, 'rooms', roomId))
+    .then((d) => d.data()?.allowDoubleBooking === true)
+    // Unknown → treat as a normal room (keep checking conflicts).
+    .catch(() => false);
+  sharedRoomMemo.set(roomId, { at: Date.now(), shared });
+  return shared;
+}
+
+/**
  * All sessions that reference `roomId` (any status — caller filters), as either
  * the primary room (`roomId`) OR one of several reserved rooms (`roomIds`, e.g. a
  * scenario day). Two queries merged + de-duped. BOTH filter `orgId` — the sessions
@@ -55,6 +74,7 @@ export function academyHolderLabel(a?: { shortName?: string; name?: string; stat
  * backed by the orgId+roomIds composite index in firestore.indexes.json.
  */
 export async function loadRoomBookings(orgId: string, roomId: string): Promise<(SessionDoc & { id: string })[]> {
+  if (await isSharedRoom(roomId)) return [];
   const [byPrimary, byArray] = await Promise.all([
     getDocs(query(collection(db, 'sessions'), where('orgId', '==', orgId), where('roomId', '==', roomId))),
     getDocs(query(collection(db, 'sessions'), where('orgId', '==', orgId), where('roomIds', 'array-contains', roomId))),
@@ -66,6 +86,7 @@ export async function loadRoomBookings(orgId: string, roomId: string): Promise<(
 
 /** All ad-hoc reservations in the org for `roomId`. */
 export async function loadRoomReservations(orgId: string, roomId: string): Promise<(RoomReservationDoc & { id: string })[]> {
+  if (await isSharedRoom(roomId)) return [];
   const snap = await getDocs(
     query(collection(db, 'roomReservations'), where('orgId', '==', orgId), where('roomId', '==', roomId))
   );

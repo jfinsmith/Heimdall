@@ -82,19 +82,23 @@ export const saveRoomReservation = onCall<{
     const sessByArray = await tx.get(db.collection('sessions').where('orgId', '==', orgId).where('roomIds', 'array-contains', roomId));
     const res = await tx.get(db.collection('roomReservations').where('orgId', '==', orgId).where('roomId', '==', roomId));
     const roomName = (roomSnap.data()!.name as string) || 'That room';
+    // A room marked "allow double booking" (a shared space — the driving pad at
+    // PT) holds nothing exclusively: skip both overlap checks. MUST mirror
+    // isSharedRoom in src/features/cadre/rooms/roomBooking.ts.
+    const shared = roomSnap.data()!.allowDoubleBooking === true;
 
     const seenSess = new Set<string>();
     for (const d of [...sessByPrimary.docs, ...sessByArray.docs]) {
       if (seenSess.has(d.id)) continue;
       seenSess.add(d.id);
       const s = d.data();
-      if (s.status === 'cancelled' || templateIds.has(s.academyId)) continue;
+      if (shared || s.status === 'cancelled' || templateIds.has(s.academyId)) continue;
       if (overlaps(startD, endD, s.start.toDate(), s.end.toDate())) {
         throw new HttpsError('failed-precondition', `${roomName} is already booked by a class (${s.title || s.courseName}) during that time.`);
       }
     }
     for (const d of res.docs) {
-      if (d.id === id) continue;
+      if (shared || d.id === id) continue;
       const r = d.data();
       if (overlaps(startD, endD, r.start.toDate(), r.end.toDate())) {
         throw new HttpsError('failed-precondition', `${roomName} already has a reservation (${r.title}) during that time.`);
