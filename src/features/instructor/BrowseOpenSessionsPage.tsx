@@ -270,47 +270,50 @@ function BrowseOpenSessions({ focus }: { focus: OpenSessionsFocus | null }) {
           )}
           {eligible.length > 0 && (
             <section aria-label="Filter sessions" className="mb-4 rounded-lg border-2 border-watch-200 bg-white p-4 shadow-sm">
-              <h2 className="text-base font-semibold text-watch-900">Which class do you want to see?</h2>
-              <p className="mb-3 text-sm text-slate-500">Tap a class to show only its sessions. Tap “All classes” to see everything.</p>
-              <div className="flex flex-wrap gap-2">
+              <div className="mb-4 flex flex-col items-center gap-3 text-center sm:flex-row sm:justify-between sm:text-left">
+                <div>
+                  <h2 className="text-base font-semibold text-watch-900">Which class do you want to see?</h2>
+                  <p className="text-sm text-slate-500">Tap a class to show only its sessions.</p>
+                </div>
+                <div role="group" aria-label="Show as" className="grid w-full shrink-0 grid-cols-2 rounded-md border border-watch-300 p-0.5 text-sm sm:w-52">
+                  {(['calendar', 'list'] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      aria-pressed={view === v}
+                      className={`rounded px-3 py-1.5 ${view === v ? 'bg-watch-800 font-medium text-white' : 'text-watch-700 hover:bg-watch-50'}`}
+                      onClick={() => pickView(v)}
+                    >
+                      {v === 'calendar' ? 'Calendar' : 'List'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
                 <ClassButton label="All classes" count={available.length} active={academyFilter === 'all'} onClick={() => setAcademyFilter('all')} />
                 {classOptions.map((c) => (
                   <ClassButton key={c.id} label={c.label} color={c.color} count={c.count} active={academyFilter === c.id} onClick={() => setAcademyFilter(c.id)} />
                 ))}
               </div>
-              <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-watch-100 pt-3 text-sm">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-watch-800">Show as</span>
-                  <div className="inline-flex rounded-md border border-watch-300 p-0.5">
-                    {(['calendar', 'list'] as const).map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        aria-pressed={view === v}
-                        className={`rounded px-3 py-1.5 ${view === v ? 'bg-watch-800 font-medium text-white' : 'text-watch-700 hover:bg-watch-50'}`}
-                        onClick={() => pickView(v)}
-                      >
-                        {v === 'calendar' ? 'Calendar' : 'List'}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-x-8 gap-y-2 border-t border-watch-100 pt-3 text-center text-sm text-watch-800">
+                <p role="status">
+                  Showing <strong>{matches.length}</strong> of {eligible.length} open session{eligible.length === 1 ? '' : 's'}
+                  {academyFilter !== 'all' && (
+                    <>
+                      {' '}— <strong>{academyMeta.get(academyFilter)?.label} only</strong>
+                      <button type="button" className="ml-2 font-medium text-bifrost-700 underline" onClick={() => setAcademyFilter('all')}>
+                        Show all classes
                       </button>
-                    ))}
-                  </div>
-                </div>
+                    </>
+                  )}
+                </p>
                 {unavailableCount > 0 && (
-                  <label className="flex items-center gap-2 text-watch-800">
+                  <label className="flex items-center gap-2">
                     <input type="checkbox" className="h-4 w-4" checked={showUnavailable} onChange={(e) => setShowUnavailable(e.target.checked)} />
-                    Include days I marked unavailable ({unavailableCount} session{unavailableCount === 1 ? '' : 's'})
+                    Include days I marked unavailable ({unavailableCount})
                   </label>
                 )}
               </div>
-              <p role="status" className="mt-3 text-sm text-watch-800">
-                Showing <strong>{matches.length}</strong> of {eligible.length} open session{eligible.length === 1 ? '' : 's'}
-                {academyFilter !== 'all' && <> — <strong>{academyMeta.get(academyFilter)?.label} only</strong></>}
-                {academyFilter !== 'all' && (
-                  <button type="button" className="ml-2 font-medium text-bifrost-700 underline" onClick={() => setAcademyFilter('all')}>
-                    Show all classes
-                  </button>
-                )}
-              </p>
             </section>
           )}
         </>
@@ -478,12 +481,13 @@ function ClassButton({ label, color, count, active, onClick }: {
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`inline-flex min-h-[2.75rem] items-center gap-2 rounded-md border-2 px-3.5 py-2 text-sm font-semibold ${
+      className={`flex min-h-[3rem] w-full items-center justify-center gap-2 rounded-md border-2 px-3 py-2 text-sm font-semibold ${
         active ? 'border-watch-900 bg-watch-800 text-white' : 'border-watch-200 bg-white text-watch-800 hover:border-watch-400 hover:bg-watch-50'
       }`}
     >
       {active && <span aria-hidden>✓</span>}
-      {color && <span aria-hidden className="h-3 w-3 rounded-full ring-1 ring-white" style={{ backgroundColor: color }} />}
+      {/* The check replaces the dot when chosen — a navy class color vanished on the navy button. */}
+      {color && !active && <span aria-hidden className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: color }} />}
       {label}
       <span className={`font-normal ${active ? 'text-watch-100' : 'text-slate-500'}`}>({count})</span>
     </button>
