@@ -3,13 +3,14 @@
  * RequireAdmin layer the RBAC matrix on top (UI-level only — firestore.rules
  * is the real enforcement).
  */
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { useAuth } from './AuthContext';
 import { useOrg } from '../lib/useOrg';
 import { can } from '../lib/rbac';
 import { Spinner } from '../components/ui';
+import { rememberReturnTo } from './returnTo';
 
 /**
  * Email verification applies to the SELF-SIGNUP funnel only: password accounts
@@ -23,6 +24,13 @@ export function needsEmailVerification(firebaseUser: FirebaseUser, profile: { or
   const passwordOnly =
     firebaseUser.providerData.length === 1 && firebaseUser.providerData[0]?.providerId === 'password';
   return !profile.orgId && passwordOnly && !firebaseUser.emailVerified;
+}
+
+/** Redirect to a one-time step, remembering the page (and email-link query) it interrupted. */
+function ToStep({ path }: { path: string }) {
+  const location = useLocation();
+  useEffect(() => rememberReturnTo(location), [location]);
+  return <Navigate to={path} replace />;
 }
 
 export function RequireAuth() {
@@ -53,7 +61,7 @@ export function RequireAuth() {
   // account with no DOB + a temp password used to loop /complete-dob ↔
   // /change-password forever, and an unverified self-signup was skipped past
   // /verify-email straight to /awaiting-org by the org gate below).
-  const gate = (path: string) => (location.pathname === path ? <Outlet /> : <Navigate to={path} replace />);
+  const gate = (path: string) => (location.pathname === path ? <Outlet /> : <ToStep path={path} />);
   // Email verification — self-signup funnel only (see needsEmailVerification).
   if (needsEmailVerification(firebaseUser, profile)) return gate('/verify-email');
   // ATMS-verification gate: every account needs a date of birth on file.

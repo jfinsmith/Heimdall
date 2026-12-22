@@ -30,6 +30,7 @@ import {
 } from './notify';
 import { renderEmail, escapeHtml } from './templates';
 import { fillConflictReason } from '../sessions/validation';
+import { openSessionsLink } from './links';
 import { enqueueScheduleChange } from './changeQueue';
 import type { AssignmentDoc, SessionDoc, SignupDoc, UserDoc } from '../types';
 
@@ -573,6 +574,9 @@ export const onCoursePublished = onDocumentCreated('coursePublishEvents/{id}', a
     if (hasConcluded(s)) continue;
     if (!earliest || s.start.toMillis() < earliest.toMillis()) earliest = s.start;
     for (const slot of s.roleSlots) {
+      // Coordinator slots are assigned, never signed up for — an empty one
+      // must not turn this into an email to every instructor in the org.
+      if (slot.role === 'coordinator') continue;
       if (slot.filledBy.length >= slot.count) continue;
       if (slot.requiredQualificationKey) slotQuals.add(slot.requiredQualificationKey);
       else anyUnrestricted = true;
@@ -649,7 +653,9 @@ export const onCoursePublished = onDocumentCreated('coursePublishEvents/{id}', a
       type: 'course_published',
       title: `Sign-ups open: ${academyLabel} ${courseLabel}`,
       body: `${courseLabel} (${sessionCount} session${sessionCount === 1 ? '' : 's'}${firstDay ? `, starting ${firstDay}` : ''}) is now open for instructor sign-up in ${academyLabel}.`,
-      link: '/open-sessions',
+      // Lands on this class + month with the course highlighted.
+      link: openSessionsLink(academyId, courseLabel, earliest?.toDate()),
+      ctaLabel: 'See these sessions & sign up',
     })
   );
 

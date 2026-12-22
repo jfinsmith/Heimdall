@@ -5,11 +5,12 @@
  * — instructors don't download staff/admin or the heavy FullCalendar code until
  * they navigate to it.
  */
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './AppShell';
 import { RequireAdmin, RequireAuth, RequireStaff, RequirePlatformOwner, RequireViewerPage } from '../auth/guards';
 import { useAuth } from '../auth/AuthContext';
+import { clearReturnTo, peekReturnTo } from '../auth/returnTo';
 import { Spinner } from '../components/ui';
 // Auth/entry pages stay eager — they're small and needed immediately on load.
 import { SignInPage } from '../auth/SignInPage';
@@ -89,8 +90,12 @@ function isMarketingHost(): boolean {
  */
 function RootGate() {
   const { firebaseUser, loading } = useAuth();
+  // A one-time step (phone, password…) finishes here: carry on to the page it
+  // interrupted, e.g. the course an email linked to.
+  const [returnTo] = useState(peekReturnTo);
+  useEffect(clearReturnTo, []);
   if (loading) return <RouteFallback />;
-  if (firebaseUser) return <Navigate to="/overview" replace />;
+  if (firebaseUser) return <Navigate to={returnTo ?? '/overview'} replace />;
   if (!isMarketingHost()) return <Navigate to="/signin" replace />;
   return <MarketingPage />;
 }

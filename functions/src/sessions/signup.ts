@@ -71,6 +71,8 @@ export const submitSignup = onCall<{ sessionId: string; slotId: string; allowWai
 
     const slot = session.roleSlots.find((s) => s.slotId === slotId);
     if (!slot) throw new HttpsError('failed-precondition', 'That role slot no longer exists.');
+    // Coordinator slots are assigned in the builder, never self-service.
+    if (slot.role === 'coordinator') throw new HttpsError('failed-precondition', 'Coordinator slots are assigned by staff — they are not open for sign-up.');
     if (slot.filledBy.includes(uid)) throw new HttpsError('failed-precondition', 'You are already signed up for this slot.');
     if (session.roleSlots.some((s) => s.filledBy.includes(uid))) {
       throw new HttpsError('failed-precondition', 'You are already signed up for another slot in this session.');

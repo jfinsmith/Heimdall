@@ -26,6 +26,8 @@ export interface NotifyOptions {
   title: string;
   body: string;
   link?: string;
+  /** Button text for the default email (default "Open in HEIMDALL"). */
+  ctaLabel?: string;
   emailContent?: EmailContent;       // pre-rendered email; default renders from title/body
   attachments?: { filename: string; content: string }[];
   /**
@@ -189,7 +191,7 @@ export async function notify(opts: NotifyOptions): Promise<void> {
       bodyText: opts.body,
       // Every email gets a button back into the app — recipients shouldn't
       // have to type a URL to act on a notification.
-      ctaLabel: opts.link ? 'Open in HEIMDALL' : undefined,
+      ctaLabel: opts.link ? opts.ctaLabel ?? 'Open in HEIMDALL' : undefined,
       ctaUrl: opts.link ? `https://heimdallscheduling.com${opts.link}` : undefined,
       orgName: settings?.orgName,
       logoUrl: settings?.logoUrl,

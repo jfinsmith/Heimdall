@@ -67,10 +67,12 @@ export function renderEmail(opts: {
             <td style="vertical-align:middle;padding-right:10px;">${MARK_IMG}</td>
             <td style="vertical-align:middle;font-family:Arial,sans-serif;font-size:18px;letter-spacing:4px;font-weight:bold;color:#f4f6fb;">HEIMDALL</td>
           </tr></table>`;
+  // Links can carry a query (…&course=…): escape it for the attribute.
+  const safeCta = ctaUrl ? escapeHtml(ctaUrl).replace(/"/g, '%22') : '';
   const cta =
     ctaLabel && ctaUrl
       ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0;"><tr><td style="background:${BRAND_AMBER};border-radius:6px;">
-           <a href="${ctaUrl}" style="display:inline-block;padding:10px 22px;font-family:Arial,sans-serif;font-size:14px;font-weight:bold;color:${BRAND_NAVY};text-decoration:none;">${escapeHtml(ctaLabel)}</a>
+           <a href="${safeCta}" style="display:inline-block;padding:10px 22px;font-family:Arial,sans-serif;font-size:14px;font-weight:bold;color:${BRAND_NAVY};text-decoration:none;">${escapeHtml(ctaLabel)}</a>
          </td></tr></table>`
       : '';
 
