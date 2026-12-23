@@ -187,8 +187,9 @@ export function AppShell() {
           {/* CADRE — Coordinated Academy Duty & Roster Engine */}
           <SectionLabel title="CADRE — Coordinated Academy Duty & Roster Engine">CADRE</SectionLabel>
           {/* Calendar HIDDEN from nav (Aug 2026) — staff kept editing classes here
-              instead of in the academy builder. Route still works for direct
-              links; restore this NavItem to bring it back. */}
+              instead of in the academy builder. Its route still works for direct
+              links; the view-only Class Calendar below is the menu's calendar. */}
+          <NavItem to="/cadre/class-calendar" label="Class Calendar" />
           <NavItem to="/cadre/academies" label="Academies" />
           <NavItem to="/cadre/staffing" label="Staffing Board" />
           <NavItem to="/cadre/rooms" label="Room Reservations" />

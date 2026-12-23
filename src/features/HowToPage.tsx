@@ -30,6 +30,7 @@ const TOC: { group: string; items: { id: string; title: string }[] }[] = [
       { id: 'approval', title: 'The approval & publishing workflow' },
       { id: 'builder', title: 'Building the schedule (calendar)' },
       { id: 'staffing', title: 'Staffing: slots, reserves & sign-ups' },
+      { id: 'class-calendar', title: 'Class Calendar' },
       { id: 'rooms', title: 'Room reservations' },
     ],
   },
@@ -326,6 +327,14 @@ export function HowToPage() {
               <>A weekly staffing digest email goes to staff each Monday (configurable under Admin → Gjallarhorn).</>,
             ]} />
           </Sub>
+        </Section>
+
+        <Section id="class-calendar" title="Class Calendar" role="Staff">
+          <Tips items={[
+            <><B>CADRE → Class Calendar</B> shows every class on one calendar: what each one is doing that day, and how many instructors are signed up out of how many are needed (e.g. <B>3 of 6 instructors</B>). Switch between <B>Month</B>, <B>Week</B> and <B>Day</B> at the top right.</>,
+            <>Amber still needs instructors, green is fully staffed, and blue means the class is published but sign-ups aren&apos;t open yet. A class still in draft reads <B>Not published yet</B>. Coordinator slots aren&apos;t counted; archived classes and templates don&apos;t appear.</>,
+            <>Click a class to see its times, rooms, notes and the count for each instructor role. The page is <B>view only</B> — make changes from <B>Academies</B>.</>,
+          ]} />
         </Section>
 
         <Section id="rooms" title="Room reservations" role="Staff">

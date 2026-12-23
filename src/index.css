@@ -232,6 +232,9 @@ body {
   text-shadow: none;
 }
 .fc-event.hd-browse-dim { opacity: 0.6; }
+/* Class Calendar: one white card per class per day. */
+.fc-event.hd-classday { cursor: pointer; margin-bottom: 4px; overflow: hidden; white-space: normal; }
+.hd-classday-card { width: 100%; min-width: 0; }
 .fc-event.hd-browse-dim:hover,
 .fc-event.hd-browse-dim:focus { opacity: 1; }
 
