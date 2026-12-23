@@ -27,7 +27,6 @@ const ViewerStaffingPage = lazy(() => import('../features/viewer/ViewerStaffingP
 const OverviewPage = lazy(() => import('../features/OverviewPage').then((m) => ({ default: m.OverviewPage })));
 const HowToPage = lazy(() => import('../features/HowToPage').then((m) => ({ default: m.HowToPage })));
 const NotificationsPage = lazy(() => import('../features/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
-const CalendarPage = lazy(() => import('../features/cadre/CalendarPage').then((m) => ({ default: m.CalendarPage })));
 const ClassCalendarPage = lazy(() => import('../features/cadre/ClassCalendarPage').then((m) => ({ default: m.ClassCalendarPage })));
 const AcademiesPage = lazy(() => import('../features/cadre/AcademiesPage').then((m) => ({ default: m.AcademiesPage })));
 const AcademyBuilderPage = lazy(() => import('../features/cadre/AcademyBuilderPage').then((m) => ({ default: m.AcademyBuilderPage })));
@@ -154,9 +153,9 @@ export function AppRouter() {
               <Route path="/feedback" element={<FeedbackReportPage />} />
 
               <Route element={<RequireStaff />}>
-                {/* Coordinator+ only — the master calendar exposes every
+                {/* Coordinator+ only — the class calendar exposes every
                     academy's full schedule, not just open sign-ups. */}
-                <Route path="/cadre/calendar" element={<CalendarPage />} />
+                <Route path="/cadre/calendar" element={<Navigate to="/cadre/class-calendar" replace />} />
                 <Route path="/cadre/class-calendar" element={<ClassCalendarPage />} />
                 <Route path="/cadre/academies" element={<AcademiesPage />} />
                 <Route path="/cadre/academies/:academyId" element={<AcademyBuilderPage />} />

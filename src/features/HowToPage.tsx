@@ -331,7 +331,7 @@ export function HowToPage() {
 
         <Section id="class-calendar" title="Class Calendar" role="Staff">
           <Tips items={[
-            <><B>CADRE → Class Calendar</B> shows every class on one calendar: what each one is doing that day, and how many instructors are signed up out of how many are needed (e.g. <B>3 of 6 instructors</B>). Switch between <B>Month</B>, <B>Week</B> and <B>Day</B> at the top right.</>,
+            <><B>CADRE → Class Calendar</B> shows every class on one calendar: what each one is doing that day, and how many instructors are signed up out of how many are needed (e.g. <B>3 of 6 instructors</B>). Switch between <B>2 Weeks</B>, <B>Month</B> and <B>List</B> at the top right; the page opens on whichever you used last on that device.</>,
             <>Amber still needs instructors, green is fully staffed, and blue means the class is published but sign-ups aren&apos;t open yet. A class still in draft reads <B>Not published yet</B>. Coordinator slots aren&apos;t counted; archived classes and templates don&apos;t appear.</>,
             <>Click a class to see its times, rooms, notes and the count for each instructor role. The page is <B>view only</B> — make changes from <B>Academies</B>.</>,
           ]} />

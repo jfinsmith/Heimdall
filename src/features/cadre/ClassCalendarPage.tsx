@@ -2,14 +2,15 @@
  * CADRE — Class Calendar. Every class, every day: what it is doing and how many
  * instructors are signed up versus needed, or that it isn't published yet.
  *
- * VIEW ONLY by design. The older /cadre/calendar was pulled from the menu because
- * staff edited classes there instead of in the builder, so nothing here writes:
+ * VIEW ONLY by design. It replaced an editable calendar that staff used to change
+ * classes instead of the builder, so nothing here writes:
  * no drag, and its own detail popup rather than SessionDetailModal (which can
  * edit, delete and open sign-ups).
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
+import listPlugin from '@fullcalendar/list';
 import type { EventInput } from '@fullcalendar/core';
 import { orderBy, Timestamp, where } from 'firebase/firestore';
 import { useCollection } from '../../lib/firestore';
@@ -40,11 +41,26 @@ function staffingText(b: ClassDayBlock): string {
   return `${b.signedUp} of ${b.needed} instructors`;
 }
 
+const VIEW_KEY = 'hd-class-calendar-view';
+const VIEWS = ['twoWeek', 'dayGridMonth', 'twoWeekList'];
+
+/** The view this person last chose here; first visit = two weeks (a list on
+ *  phones, where seven columns are too narrow to read). */
+function startingView(): string {
+  try {
+    const saved = localStorage.getItem(VIEW_KEY);
+    if (saved && VIEWS.includes(saved)) return saved;
+  } catch { /* private mode */ }
+  return window.innerWidth < 768 ? 'twoWeekList' : 'twoWeek';
+}
+
 const blockName = (b: ClassDayBlock) => b.session.title || b.session.courseName;
 
 export function ClassCalendarPage() {
   const settings = useGlobalSettings();
   const [openId, setOpenId] = useState<string | null>(null);
+  const [initialView] = useState(startingView);
+  const currentView = useRef(initialView);
 
   const { data: academies, loading: academiesLoading, error: academiesError } = useCollection<AcademyDoc>('academies');
   // Rolling year back plus everything ahead; computed once so the query is stable.
@@ -100,13 +116,26 @@ export function ClassCalendarPage() {
       ) : loading ? (
         <Spinner />
       ) : (
-        <div className="rounded-lg border border-watch-100 bg-white p-2 shadow-sm sm:p-4">
+        <div className="hd-class-calendar rounded-lg border border-watch-100 bg-white p-2 shadow-sm sm:p-4">
           <FullCalendar
-            plugins={[dayGridPlugin]}
-            initialView={window.innerWidth < 768 ? 'dayGridDay' : 'dayGridWeek'}
+            plugins={[dayGridPlugin, listPlugin]}
+            initialView={initialView}
+            views={{
+              twoWeek: { type: 'dayGrid', duration: { weeks: 2 }, buttonText: '2 Weeks' },
+              twoWeekList: { type: 'list', duration: { weeks: 2 }, buttonText: 'List' },
+            }}
+            datesSet={(arg) => {
+              // Remember only a real switch, not the first render or paging.
+              if (arg.view.type === currentView.current) return;
+              currentView.current = arg.view.type;
+              try { localStorage.setItem(VIEW_KEY, arg.view.type); } catch { /* private mode */ }
+            }}
             firstDay={1}
-            headerToolbar={{ left: 'prev,next today', center: 'title', right: 'dayGridMonth,dayGridWeek,dayGridDay' }}
-            buttonText={{ today: 'Today', month: 'Month', week: 'Week', day: 'Day' }}
+            headerToolbar={{ left: 'prev,next today', center: 'title', right: 'twoWeek,dayGridMonth,twoWeekList' }}
+            buttonText={{ today: 'Today', month: 'Month' }}
+            listDayFormat={{ weekday: 'long', month: 'long', day: 'numeric' }}
+            listDaySideFormat={false}
+            noEventsText="No classes in these two weeks"
             events={events}
             editable={false}
             eventInteractive
@@ -116,7 +145,7 @@ export function ClassCalendarPage() {
             }}
             eventContent={(arg) => {
               const d = arg.event.extendedProps.classDay as ClassDay | undefined;
-              return d ? <ClassDayCard day={d} compact={arg.view.type === 'dayGridMonth'} /> : renderEventContent(arg);
+              return d ? <ClassDayCard day={d} compact={arg.view.type === 'dayGridMonth'} list={arg.view.type === 'twoWeekList'} /> : renderEventContent(arg);
             }}
             height="auto"
           />
@@ -128,7 +157,7 @@ export function ClassCalendarPage() {
   );
 }
 
-function ClassDayCard({ day, compact }: { day: ClassDay; compact: boolean }) {
+function ClassDayCard({ day, compact, list }: { day: ClassDay; compact: boolean; list: boolean }) {
   return (
     <div className="hd-classday-card">
       <div
@@ -144,13 +173,13 @@ function ClassDayCard({ day, compact }: { day: ClassDay; compact: boolean }) {
           // The header already says the whole day is unpublished.
           const showStaffing = !(day.unpublished && b.state === 'unpublished') && !(compact && b.state === 'none');
           return (
-            <li key={b.session.id} className="px-1.5 py-1 text-xs leading-snug text-watch-900">
-              {!compact && <div className="text-[11px] text-slate-500">{fmtTime(b.session.start)}–{fmtTime(b.session.end)}</div>}
-              <div className={`${compact ? 'truncate' : 'font-semibold'} ${cancelled ? 'line-through' : ''}`} title={blockName(b)}>
+            <li key={b.session.id} className={`text-watch-900 ${list ? 'px-2 py-1.5 text-sm sm:flex sm:items-center sm:gap-x-3' : 'px-1.5 py-1 text-xs leading-snug'}`}>
+              {!compact && <div className={list ? 'text-xs text-slate-500 sm:w-24 sm:shrink-0' : 'text-[11px] text-slate-500'}>{fmtTime(b.session.start)}–{fmtTime(b.session.end)}</div>}
+              <div className={`${compact ? 'truncate' : 'font-semibold'} ${list ? 'sm:min-w-0 sm:flex-1' : ''} ${cancelled ? 'line-through' : ''}`} title={blockName(b)}>
                 {blockName(b)}
               </div>
               {showStaffing && (
-                <span className={`mt-0.5 inline-block rounded px-1 text-[11px] font-semibold ${STATE_STYLE[b.state]}`}>
+                <span className={`inline-block rounded font-semibold ${list ? 'px-2 py-0.5 text-xs' : 'mt-0.5 px-1 text-[11px]'} ${STATE_STYLE[b.state]}`}>
                   {compact && b.needed > 0 && !cancelled && b.state !== 'unpublished' ? `${b.signedUp} of ${b.needed}` : staffingText(b)}
                 </span>
               )}

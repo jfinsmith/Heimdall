@@ -92,7 +92,7 @@ function BrowseOpenSessions({ focus }: { focus: OpenSessionsFocus | null }) {
   const academyMeta = useMemo(() => {
     const m = new Map<string, { label: string; color?: string }>();
     // academyColorFor: assigned color, else a stable per-academy palette pick —
-    // matches the master calendar so a cohort is the SAME color everywhere.
+    // matches the class calendar so a cohort is the SAME color everywhere.
     // Templates never take sign-ups (the query's status filter already drops
     // drafts and archived classes).
     for (const a of academies) if (!a.isTemplate) m.set(a.id, { label: a.shortName || a.name, color: academyColorFor(a) });
